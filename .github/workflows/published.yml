@@ -1,0 +1,185 @@
+name: Published package regression
+
+# Runs the audited test suite of the immutable v0.1.0 tag against gouveatech/queues 0.1.0 as distributed by
+# Packagist (vendor/), never against the repository sources.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: v0.1.0
+  RELEASE_SHA: 55edf7a01114885d0e722a3f56b789d706ac157a
+
+jobs:
+  published-suite:
+    name: Packagist 0.1.0 on PHP ${{ matrix.php }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        php: ['8.1', '8.2', '8.3', '8.4', '8.5']
+    steps:
+      - name: Check out the tests of the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v0.1.0
+          path: release
+          persist-credentials: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, pdo_sqlite
+          coverage: none
+      - name: Install gouveatech/queues 0.1.0 from Packagist
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir consumer
+          cp -R release/tests consumer/tests
+          cp release/phpunit.xml.dist release/phpunit.integration.xml.dist consumer/
+          cat > consumer/composer.json <<'JSON'
+          {
+            "name": "gouveatech/queues-published-regression",
+            "description": "Runs the v0.1.0 test suite against the package installed from Packagist.",
+            "license": "MIT",
+            "type": "project",
+            "require": {"gouveatech/queues": "0.1.0"},
+            "require-dev": {
+              "gouveatech/events": "^0.1.0",
+              "gouveatech/multitenant": "^0.1.0",
+              "gouveatech/persistence": "^0.2.0",
+              "phpunit/phpunit": "^10.5",
+              "psr/event-dispatcher": "^1.0"
+            },
+            "autoload-dev": {"psr-4": {"GouveaTech\\Queues\\Tests\\": "tests/"}},
+            "minimum-stability": "stable",
+            "prefer-stable": true,
+            "config": {"preferred-install": "dist", "allow-plugins": {}}
+          }
+          JSON
+          cd consumer
+          composer update --no-interaction --no-progress --prefer-dist
+          composer validate --strict
+          composer audit
+      - name: Verify the installed package is the release tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd consumer
+          php -r '$l = json_decode(file_get_contents("composer.lock"), true); foreach ($l["packages"] as $p) { if ($p["name"] === "gouveatech/queues") { echo $p["version"], " ", $p["source"]["reference"], " ", $p["dist"]["reference"], PHP_EOL; exit($p["version"] === "v0.1.0" && $p["source"]["reference"] === getenv("RELEASE_SHA") && $p["dist"]["reference"] === getenv("RELEASE_SHA") ? 0 : 1); } } exit(1);'
+          diff -r ../release/src vendor/gouveatech/queues/src
+          test "$(git -C ../release rev-parse 'HEAD^{commit}')" = "$RELEASE_SHA"
+      - name: Run the release suite against the published package
+        shell: bash
+        run: cd consumer && vendor/bin/phpunit --configuration phpunit.xml.dist --fail-on-skipped
+      - name: Run it again with an authoritative classmap
+        shell: bash
+        run: cd consumer && composer dump-autoload --classmap-authoritative && vendor/bin/phpunit --configuration phpunit.xml.dist --fail-on-skipped
+
+  published-services:
+    name: Packagist 0.1.0 with real MySQL, PostgreSQL and Redis
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: queues
+          MYSQL_USER: queues
+          MYSQL_PASSWORD: queues-test-password
+          MYSQL_ROOT_PASSWORD: root-test-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -proot-test-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: queues
+          POSTGRES_USER: queues
+          POSTGRES_PASSWORD: queues-test-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U queues -d queues"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      QUEUES_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=queues;charset=utf8mb4
+      QUEUES_TEST_MYSQL_USER: queues
+      QUEUES_TEST_MYSQL_PASSWORD: queues-test-password
+      QUEUES_TEST_PGSQL_DSN: pgsql:host=127.0.0.1;port=5432;dbname=queues
+      QUEUES_TEST_PGSQL_USER: queues
+      QUEUES_TEST_PGSQL_PASSWORD: queues-test-password
+      QUEUES_TEST_REDIS_HOST: 127.0.0.1
+      QUEUES_TEST_REDIS_PORT: '6379'
+      QUEUES_TEST_REDIS_PASSWORD: ''
+    steps:
+      - name: Check out the tests of the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v0.1.0
+          path: release
+          persist-credentials: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: mbstring, pdo_mysql, pdo_sqlite, pdo_pgsql, redis
+          coverage: none
+      - name: Install gouveatech/queues 0.1.0 from Packagist
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir consumer
+          cp -R release/tests consumer/tests
+          cp release/phpunit.xml.dist release/phpunit.integration.xml.dist consumer/
+          cat > consumer/composer.json <<'JSON'
+          {
+            "name": "gouveatech/queues-published-regression",
+            "description": "Runs the v0.1.0 test suite against the package installed from Packagist.",
+            "license": "MIT",
+            "type": "project",
+            "require": {"gouveatech/queues": "0.1.0"},
+            "require-dev": {
+              "gouveatech/events": "^0.1.0",
+              "gouveatech/multitenant": "^0.1.0",
+              "gouveatech/persistence": "^0.2.0",
+              "phpunit/phpunit": "^10.5",
+              "psr/event-dispatcher": "^1.0"
+            },
+            "autoload-dev": {"psr-4": {"GouveaTech\\Queues\\Tests\\": "tests/"}},
+            "minimum-stability": "stable",
+            "prefer-stable": true,
+            "config": {"preferred-install": "dist", "allow-plugins": {}}
+          }
+          JSON
+          cd consumer
+          composer update --no-interaction --no-progress --prefer-dist
+          composer validate --strict
+          php -r '$l = json_decode(file_get_contents("composer.lock"), true); foreach ($l["packages"] as $p) { if ($p["name"] === "gouveatech/queues") { exit($p["source"]["reference"] === getenv("RELEASE_SHA") && $p["dist"]["reference"] === getenv("RELEASE_SHA") ? 0 : 1); } } exit(1);'
+          diff -r ../release/src vendor/gouveatech/queues/src
+      - name: Run the SQLite and unit suite against the published package
+        run: cd consumer && vendor/bin/phpunit --configuration phpunit.xml.dist --fail-on-skipped
+      - name: Run the real-service driver suite against the published package
+        run: cd consumer && vendor/bin/phpunit --configuration phpunit.integration.xml.dist --fail-on-skipped
