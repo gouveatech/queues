@@ -1,0 +1,97 @@
+name: Queues CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: PHP ${{ matrix.php }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        php: ['8.1', '8.2', '8.3', '8.4', '8.5']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, pdo_mysql, pdo_sqlite, pdo_pgsql
+          coverage: none
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+      - name: Run package quality checks
+        run: composer run check
+
+  persistent-services:
+    name: Real MySQL, PostgreSQL and Redis integration
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: queues
+          MYSQL_USER: queues
+          MYSQL_PASSWORD: queues-test-password
+          MYSQL_ROOT_PASSWORD: root-test-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -proot-test-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: queues
+          POSTGRES_USER: queues
+          POSTGRES_PASSWORD: queues-test-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U queues -d queues"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      QUEUES_TEST_MYSQL_DSN: mysql:host=127.0.0.1;port=3306;dbname=queues;charset=utf8mb4
+      QUEUES_TEST_MYSQL_USER: queues
+      QUEUES_TEST_MYSQL_PASSWORD: queues-test-password
+      QUEUES_TEST_PGSQL_DSN: pgsql:host=127.0.0.1;port=5432;dbname=queues
+      QUEUES_TEST_PGSQL_USER: queues
+      QUEUES_TEST_PGSQL_PASSWORD: queues-test-password
+      QUEUES_TEST_REDIS_HOST: 127.0.0.1
+      QUEUES_TEST_REDIS_PORT: '6379'
+      QUEUES_TEST_REDIS_PASSWORD: ''
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: mbstring, pdo_mysql, pdo_sqlite, pdo_pgsql, redis
+          coverage: none
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+      - name: Run quality checks
+        run: composer run check
+      - name: Run real persistent-driver integration tests
+        run: composer run test:integration

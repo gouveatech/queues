@@ -1,0 +1,36 @@
+<?php
+
+declare(strict_types=1);
+
+namespace GouveaTech\Queues\Contract;
+
+use DateTimeImmutable;
+use GouveaTech\Queues\DriverMode;
+use GouveaTech\Queues\Envelope;
+use GouveaTech\Queues\EnqueueResult;
+use GouveaTech\Queues\FailureRecord;
+use GouveaTech\Queues\Lease;
+
+interface QueueDriverInterface extends FailedQueueInterface
+{
+    public function mode(): DriverMode;
+
+    public function enqueue(Envelope $envelope): EnqueueResult;
+
+    public function reserve(
+        string $queue,
+        string $ownerToken,
+        DateTimeImmutable $now,
+        DateTimeImmutable $leaseUntil,
+        ?string $messageId = null,
+    ): ?Lease;
+
+    public function acknowledge(Lease $lease, DateTimeImmutable $now): void;
+
+    public function release(Lease $lease, DateTimeImmutable $availableAt, FailureRecord $failure, DateTimeImmutable $now): void;
+
+    public function fail(Lease $lease, FailureRecord $failure, DateTimeImmutable $now): void;
+
+    /** Requeue expired leases, moving exhausted jobs to the dead-letter state. */
+    public function recoverExpired(DateTimeImmutable $now, int $maxAttempts): int;
+}

@@ -1,0 +1,12 @@
+# GouveaTech Queues
+
+> PHP 8.1–8.5 queue component, P1 candidate 0.1.0.
+
+- [README](README.md): installation requirements, API quick start, drivers, retries and recovery.
+- [Architecture](docs/ARCHITECTURE.md): message lifecycle, driver behavior and integrations.
+- [Threat model](docs/THREAT-MODEL.md): trust boundaries and security properties.
+- [AI agent guidance](docs/ai/README.md): scoped contribution and review instructions.
+- [Changelog](CHANGELOG.md): candidate features and release status.
+- [Security policy](SECURITY.md): private vulnerability reporting.
+
+Persistent drivers use at-least-once delivery. The candidate is not tagged, published to GitHub Releases or registered on Packagist.

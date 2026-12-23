@@ -1,0 +1,79 @@
+{
+  "name": "gouveatech/queues",
+  "description": "Reliable asynchronous PHP job queues with tenant isolation and multiple drivers.",
+  "type": "library",
+  "license": "MIT",
+  "keywords": ["queue", "jobs", "async", "redis", "pdo", "framework"],
+  "homepage": "https://github.com/gouveatech/queues",
+  "authors": [
+    {
+      "name": "Angelo Gouvea",
+      "homepage": "https://github.com/gouveatech"
+    }
+  ],
+  "support": {
+    "issues": "https://github.com/gouveatech/queues/issues",
+    "source": "https://github.com/gouveatech/queues",
+    "security": "https://github.com/gouveatech/queues/security/policy"
+  },
+  "require": {
+    "php": ">=8.1 <8.6",
+    "gouveatech/core": "^0.1.0",
+    "psr/container": "^2.0"
+  },
+  "require-dev": {
+    "gouveatech/events": "^0.1.0",
+    "gouveatech/multitenant": "^0.1.0",
+    "gouveatech/persistence": "^0.2.0",
+    "phpstan/phpstan": "^2.1",
+    "phpunit/phpunit": "^10.5",
+    "psr/event-dispatcher": "^1.0"
+  },
+  "suggest": {
+    "ext-pdo": "Required for PDO queue drivers.",
+    "ext-pdo_mysql": "Required only for MySQL queue storage.",
+    "ext-pdo_pgsql": "Required only for PostgreSQL queue storage.",
+    "ext-pdo_sqlite": "Required only for SQLite queue storage.",
+    "ext-redis": "Required only for the Redis queue driver.",
+    "gouveatech/events": "^0.1.0 for optional PSR-14 queue events.",
+    "gouveatech/multitenant": "^0.1.0 for tenant lookup and Fiber-local context activation.",
+    "gouveatech/persistence": "^0.2.0 for optional afterCommit queue dispatch."
+  },
+  "autoload": {
+    "psr-4": {
+      "GouveaTech\\Queues\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "GouveaTech\\Queues\\Tests\\": "tests/"
+    }
+  },
+  "scripts": {
+    "validate-metadata": "composer validate --strict",
+    "lint": "php scripts/lint.php",
+    "test": "phpunit --configuration phpunit.xml.dist",
+    "test:integration": "phpunit --configuration phpunit.integration.xml.dist",
+    "analyse": "phpstan analyse --no-progress --memory-limit=1G",
+    "security-audit": "composer audit --locked",
+    "demo": "php examples/basic.php",
+    "check": [
+      "@validate-metadata",
+      "@lint",
+      "@test",
+      "@analyse",
+      "@security-audit",
+      "@demo"
+    ]
+  },
+  "config": {
+    "sort-packages": true,
+    "allow-plugins": {},
+    "platform-check": true,
+    "platform": {
+      "php": "8.1.0"
+    }
+  },
+  "minimum-stability": "stable",
+  "prefer-stable": true
+}

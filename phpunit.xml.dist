@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/10.5/phpunit.xsd"
+         bootstrap="tests/bootstrap.php"
+         colors="true"
+         failOnRisky="true"
+         failOnWarning="true"
+         failOnDeprecation="true"
+         failOnSkipped="true">
+    <testsuites>
+        <testsuite name="GouveaTech Queues unit and SQLite tests">
+            <directory>tests/Unit</directory>
+            <directory>tests/Sqlite</directory>
+        </testsuite>
+    </testsuites>
+</phpunit>
