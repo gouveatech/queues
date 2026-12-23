@@ -1,6 +1,10 @@
 # GouveaTech Queues
 
-`gouveatech/queues` is the asynchronous message queue component for the GouveaTech PHP Framework. Version `0.1.0` is a candidate that passed the independent audit GT-FRAMEWORK-039 (report in `docs/mission/`). This repository does not publish a Git tag or Packagist release until the publication stage.
+`gouveatech/queues` is the asynchronous message queue component for the GouveaTech PHP Framework. Version `0.1.0` is the first stable release, published after the independent audit GT-FRAMEWORK-039. Install it with:
+
+```text
+composer require gouveatech/queues:^0.1.0
+```
 
 ## Requirements
 

@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.1.0 — P1 candidate
+## 0.1.0 — 2026-12-23
+
+First stable release. Release notes: [docs/RELEASE-NOTES-v0.1.0.md](docs/RELEASE-NOTES-v0.1.0.md).
 
 - Added immutable JSON-safe messages, envelopes, typed handlers and explicit handler registration.
 - Added Sync, PDO (SQLite/MySQL/PostgreSQL) and optional Redis queue drivers.
@@ -20,4 +22,4 @@
 - Redis keeps a persisted queue registry, so recovery covers queues the process never configured, and removes orphan IDs.
 - Added shared driver scenarios, multi-process and crash tests, afterCommit tests with the real driver and tenant tests across Fibers; CI runs the Code Audit.
 
-The candidate is pending publication. No Git tag, GitHub Release or Packagist registration has been created.
+Published as the annotated tag `v0.1.0`, a GitHub Release with ZIP and SHA-256 checksum, and on Packagist. No Git tag, GitHub Release or Packagist registration has been created.
