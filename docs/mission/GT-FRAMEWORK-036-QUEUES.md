@@ -70,4 +70,5 @@ CI integral do commit funcional `86079e180408324a320fe709afe1ff64a1d64bf0`:
 
 - SHA funcional e CI integral: `86079e180408324a320fe709afe1ff64a1d64bf0`.
 - SHA do ajuste do harness concorrente e CI final: `f1188bbe439e123a17769fedb637c72407c4f616` (`51385576081`, 11/11 jobs verdes).
-- O primeiro push criou `main` no remoto vazio, sem force push. O relatório foi registrado em commit separado de documentação; o CI do HEAD que o inclui será confirmado no encerramento.
+- O primeiro push criou `main` no remoto vazio, sem force push.
+- CI do primeiro commit documental `0cfe227f31b49c390dfe1c1eb94496908fa32795`: execução `51386198916`, com 11/11 jobs verdes.
