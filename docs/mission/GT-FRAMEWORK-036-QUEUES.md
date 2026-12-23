@@ -1,7 +1,7 @@
 # GT-FRAMEWORK-036-QUEUES — Relatório P1
 
 ## Retomada
-Feito e provado: candidato P1 `0.1.0` implementado, validado localmente e aprovado no CI integral `51383048535`.
+Feito e provado: candidato P1 `0.1.0` implementado, validado localmente e aprovado no CI integral `51385576081`.
 Decisões fechadas: drivers Sync, PDO e Redis; entrega persistente at-least-once; tenants e idempotência permanecem explícitos.
 Bloqueio atual: nenhum para o marco P1; a auditoria independente continua pendente.
 Próximo passo: aguardar a auditoria independente; tag, GitHub Release e Packagist ficam para etapa autorizada posterior.
@@ -57,6 +57,7 @@ CI integral do commit funcional `86079e180408324a320fe709afe1ff64a1d64bf0`:
 - Matriz de qualidade: PHP 8.1, 8.2, 8.3, 8.4 e 8.5 em Ubuntu e Windows (10 combinações), todas aprovadas.
 - Job de serviços persistentes: MySQL 8.4, PostgreSQL 17 e Redis 7.4 reais; quality checks e testes de integração aprovados.
 - Os testes de integração exercitam ciclo de vida dos três drivers persistentes e usam processos PHP concorrentes com barreira para comprovar reservas distintas sem duplicidade de lease.
+- A primeira tentativa do job integrado na execução `51383923947` recebeu uma resposta vazia de um worker MySQL durante uma consulta `SKIP LOCKED`; o rerun passou. O worker de teste foi ajustado no commit `f1188bbe439e123a17769fedb637c72407c4f616` para repetir uma reserva vazia por até 5 segundos e continuar exigindo que os dois processos obtenham IDs distintos. O CI integral `51385576081` passou após esse ajuste.
 
 ## Limitações e estado de publicação
 
@@ -68,4 +69,5 @@ CI integral do commit funcional `86079e180408324a320fe709afe1ff64a1d64bf0`:
 ## Identificação Git
 
 - SHA funcional e CI integral: `86079e180408324a320fe709afe1ff64a1d64bf0`.
-- O primeiro push criou `main` no remoto vazio, sem force push. Este relatório será registrado em commit de documentação separado; o CI desse commit deve ser confirmado após o push.
+- SHA do ajuste do harness concorrente e CI final: `f1188bbe439e123a17769fedb637c72407c4f616` (`51385576081`, 11/11 jobs verdes).
+- O primeiro push criou `main` no remoto vazio, sem force push. O relatório foi registrado em commit separado de documentação; o CI do HEAD que o inclui será confirmado no encerramento.
