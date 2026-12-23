@@ -32,5 +32,13 @@ if ((string) getenv('GTQ_CONCURRENCY_DRIVER') === 'redis') {
         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
     $driver = new PdoQueueDriver($pdo, (string) getenv('GTQ_CONCURRENCY_PREFIX'));
 }
-$lease = $driver->reserve($queue, bin2hex(random_bytes(24)), $now, $now->modify('+1 minute'));
+$reserveDeadline = microtime(true) + 5;
+do {
+    $lease = $driver->reserve($queue, bin2hex(random_bytes(24)), $now, $now->modify('+1 minute'));
+    if ($lease !== null) {
+        break;
+    }
+    usleep(1_000);
+} while (microtime(true) < $reserveDeadline);
+
 echo $lease?->envelope->message->id ?? '';
