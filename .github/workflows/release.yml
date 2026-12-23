@@ -1,0 +1,71 @@
+name: Stable release
+
+on:
+  workflow_run:
+    workflows: [Queues CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      release_sha: ${{ steps.verify.outputs.release_sha }}
+    steps:
+      - name: Check out the commit that passed CI
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the annotated release tag and the audited package contents
+        id: verify
+        env:
+          APPROVED_SHA: 31da63159c9017130a54a0cf45f5be75ab904743
+          EXPECTED_RELEASE_SHA: 55edf7a01114885d0e722a3f56b789d706ac157a
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_tag='v0.1.0'
+          tag_ref='refs/verification/v0.1.0'
+          git fetch origin "refs/tags/${release_tag}:${tag_ref}"
+          test "$(git cat-file -t "$tag_ref")" = tag
+          tag_commit="$(git rev-parse "${tag_ref}^{commit}")"
+          test "$tag_commit" = "$EXPECTED_RELEASE_SHA"
+          test "$(git rev-parse HEAD)" = "$CI_SHA"
+          git merge-base --is-ancestor "$tag_commit" "$CI_SHA"
+          git diff --exit-code "$APPROVED_SHA" "$tag_commit" -- composer.json composer.lock src examples tests scripts phpunit.xml.dist phpunit.integration.xml.dist phpstan.neon.dist
+          git diff --exit-code "$tag_commit" "$CI_SHA" -- composer.json composer.lock src examples tests scripts phpunit.xml.dist phpunit.integration.xml.dist phpstan.neon.dist
+          git show "${tag_commit}:docs/RELEASE-NOTES-v0.1.0.md" > release-notes.md
+          echo "release_sha=$tag_commit" >> "$GITHUB_OUTPUT"
+
+      - name: Build the release archive and SHA-256 checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive='gouveatech-queues-v0.1.0.zip'
+          git archive --format=zip --prefix='gouveatech-queues-v0.1.0/' --output="$archive" '${{ steps.verify.outputs.release_sha }}'
+          sha256sum "$archive" > "$archive.sha256"
+
+      - name: Publish the release once with the repository token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive='gouveatech-queues-v0.1.0.zip'
+          checksum="$archive.sha256"
+          if gh release view v0.1.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Release v0.1.0 already exists; leaving it unchanged.'
+            exit 0
+          fi
+          gh release create v0.1.0 "$archive" "$checksum" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title 'gouveatech/queues v0.1.0' --notes-file release-notes.md
