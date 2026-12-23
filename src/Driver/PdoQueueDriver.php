@@ -374,6 +374,11 @@ final class PdoQueueDriver implements QueueDriverInterface
                 if ($this->driverName === 'sqlite') {
                     $this->pdo->exec('BEGIN IMMEDIATE');
                 } else {
+                    if ($this->driverName === 'mysql') {
+                        // REPEATABLE READ would add gap locks to the locking read, so a worker marking its own row
+                        // leased would wait for every other reservation in flight. Applies to this transaction only.
+                        $this->pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+                    }
                     $this->pdo->beginTransaction();
                 }
             } catch (PDOException $failure) {
