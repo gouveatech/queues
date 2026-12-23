@@ -1,0 +1,9 @@
+{
+  "git": {
+    "allowed_identities": [
+      "256850759+angelogouvea-lab@users.noreply.github.com"
+    ],
+    "allowed_coauthors": [],
+    "allowed_signoffs": []
+  }
+}

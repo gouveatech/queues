@@ -199,6 +199,7 @@ final class QueueProcessorTest extends TestCase
             public function enqueue(Envelope $envelope): EnqueueResult { return new EnqueueResult($envelope->message->id, false); }
             public function reserve(string $queue, string $ownerToken, \DateTimeImmutable $now, \DateTimeImmutable $leaseUntil, ?string $messageId = null): ?Lease { return null; }
             public function acknowledge(Lease $lease, \DateTimeImmutable $now): void { }
+            public function renew(Lease $lease, \DateTimeImmutable $leaseUntil, \DateTimeImmutable $now): Lease { return $lease; }
             public function release(Lease $lease, \DateTimeImmutable $availableAt, FailureRecord $failure, \DateTimeImmutable $now): void { }
             public function fail(Lease $lease, FailureRecord $failure, \DateTimeImmutable $now): void { }
             public function recoverExpired(\DateTimeImmutable $now, int $maxAttempts): int { throw new QueueDriverException('store unavailable'); }

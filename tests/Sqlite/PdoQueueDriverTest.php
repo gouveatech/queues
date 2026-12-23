@@ -8,8 +8,8 @@ use DateTimeImmutable;
 use GouveaTech\Queues\Driver\PdoQueueDriver;
 use GouveaTech\Queues\Driver\PdoQueueSchema;
 use GouveaTech\Queues\Envelope;
+use GouveaTech\Queues\Exception\InvalidMessageException;
 use GouveaTech\Queues\Exception\LeaseOwnershipException;
-use GouveaTech\Queues\Exception\QueueDriverException;
 use GouveaTech\Queues\Message;
 use PDO;
 use PHPUnit\Framework\TestCase;
@@ -69,7 +69,7 @@ final class PdoQueueDriverTest extends TestCase
         self::assertSame(1, $this->driver->reserve('imports', str_repeat('c', 48), $now, $now->modify('+1 minute'))?->envelope->attempt);
     }
 
-    public function testMalformedStoredEnvelopeIsRejectedWithoutProcessingIt(): void
+    public function testMalformedStoredEnvelopeIsQuarantinedWithoutProcessingIt(): void
     {
         $now = new DateTimeImmutable('2026-12-23T12:00:00Z');
         $message = new Message('imports.run');
@@ -77,11 +77,10 @@ final class PdoQueueDriverTest extends TestCase
         $statement = $this->pdo->prepare('UPDATE "' . $this->prefix . 'messages" SET payload = :payload WHERE message_id = :id');
         $statement->execute(['payload' => '{}', 'id' => $message->id]);
 
-        try {
-            $this->driver->reserve('default', str_repeat('a', 48), $now, $now->modify('+1 minute'));
-            self::fail('Malformed persistent message data must be rejected.');
-        } catch (QueueDriverException $failure) {
-            self::assertStringNotContainsString('{}', $failure->getMessage());
-        }
+        self::assertNull($this->driver->reserve('default', str_repeat('a', 48), $now, $now->modify('+1 minute')));
+        $status = $this->pdo->prepare('SELECT status, failure_type FROM "' . $this->prefix . 'messages" WHERE message_id = :id');
+        $status->execute(['id' => $message->id]);
+        self::assertSame(['status' => PdoQueueDriver::STATUS_INVALID, 'failure_type' => InvalidMessageException::class],
+            $status->fetch(PDO::FETCH_ASSOC));
     }
 }

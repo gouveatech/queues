@@ -44,7 +44,16 @@ final class QueueProcessor
             return null;
         }
 
-        $context = new JobContext($lease->envelope);
+        $renewer = function (int $seconds) use (&$lease): DateTimeImmutable {
+            if ($seconds < 1 || $seconds > 86_400) {
+                throw new InvalidMessageException('Lease duration must be between 1 second and 24 hours.');
+            }
+            $renewedAt = $this->clock->now();
+            $lease = $this->driver->renew($lease, $renewedAt->add(new DateInterval('PT' . $seconds . 'S')), $renewedAt);
+
+            return $lease->expiresAt;
+        };
+        $context = new JobContext($lease->envelope, $renewer);
         try {
             $this->middleware->run($context, function () use ($context, $lease): void {
                 $handler = $this->handlers->resolve($lease->envelope->message->handler);

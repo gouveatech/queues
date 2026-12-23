@@ -23,9 +23,25 @@ use GouveaTech\Queues\Timestamp;
 use PDO;
 use PDOException;
 
-/** PDO storage with atomic leases; delivery is at-least-once when handlers outlive a lease. */
+/**
+ * PDO storage with atomic leases; delivery is at-least-once when handlers outlive a lease.
+ *
+ * The stored payload is the envelope as enqueued and is never rewritten: the columns `attempt` and
+ * `available_at_ms` are authoritative, so lease, retry and recovery transitions are single guarded UPDATEs
+ * that never decode JSON. A row whose payload cannot be decoded at reservation is quarantined with the
+ * status `invalid` instead of blocking the queue.
+ */
 final class PdoQueueDriver implements QueueDriverInterface
 {
+    /** Status of quarantined rows: kept for inspection, never delivered. */
+    public const STATUS_INVALID = 'invalid';
+
+    /** Attempts of one internal transaction that hits a deadlock, a serialization failure or a busy database. */
+    private const TRANSACTION_ATTEMPTS = 3;
+
+    /** Undecodable rows one reservation may quarantine before it gives up for this call. */
+    private const QUARANTINE_BUDGET = 64;
+
     private readonly string $table;
     private readonly string $quote;
     private readonly string $driverName;
@@ -52,39 +68,52 @@ final class PdoQueueDriver implements QueueDriverInterface
         return DriverMode::PERSISTENT;
     }
 
+    /**
+     * May run inside the caller's transaction: the row then commits or rolls back with it. A duplicate
+     * idempotency key never aborts that transaction (PostgreSQL uses ON CONFLICT DO NOTHING).
+     */
     public function enqueue(Envelope $envelope): EnqueueResult
     {
         $message = $envelope->message;
         $idempotencyHash = IdempotencyKey::fingerprint($message);
+        $conflict = $this->driverName === 'mysql' ? '' : ' ON CONFLICT DO NOTHING';
         try {
             $statement = $this->pdo->prepare('INSERT INTO ' . $this->tableSql() . ' '
                 . '(message_id, queue_name, payload, status, priority, available_at_ms, created_at_ms, attempt, idempotency_hash) '
-                . 'VALUES (:id, :queue, :payload, :status, :priority, :available, :created, :attempt, :idem)');
+                . 'VALUES (:id, :queue, :payload, :status, :priority, :available, :created, :attempt, :idem)' . $conflict);
             $statement->execute([
                 'id' => $message->id, 'queue' => $message->queue, 'payload' => $this->codec->encode($envelope), 'status' => 'ready',
                 'priority' => $message->priority, 'available' => Timestamp::toMilliseconds($envelope->availableAt),
                 'created' => Timestamp::toMilliseconds($envelope->createdAt), 'attempt' => $envelope->attempt, 'idem' => $idempotencyHash,
             ]);
-        } catch (PDOException) {
-            if ($idempotencyHash !== null) {
-                try {
-                    $lookup = $this->pdo->prepare('SELECT message_id FROM ' . $this->tableSql()
-                        . ' WHERE queue_name = :queue AND idempotency_hash = :idem');
-                    $lookup->execute(['queue' => $message->queue, 'idem' => $idempotencyHash]);
-                    $existing = $lookup->fetchColumn();
-                    if (is_string($existing)) {
-                        return new EnqueueResult($existing, true);
-                    }
-                } catch (PDOException) {
-                    // The generic error below intentionally omits database text and values.
-                }
+            if ($statement->rowCount() === 1) {
+                return new EnqueueResult($message->id, false);
             }
-            throw new QueueDriverException('PDO queue enqueue failed. Check the schema and database availability.');
+        } catch (PDOException $failure) {
+            if (!$this->isUniqueViolation($failure)) {
+                throw new QueueDriverException('PDO queue enqueue failed. Check the schema and database availability.');
+            }
         }
-
-        return new EnqueueResult($message->id, false);
+        if ($idempotencyHash !== null) {
+            try {
+                $lookup = $this->pdo->prepare('SELECT message_id FROM ' . $this->tableSql()
+                    . ' WHERE queue_name = :queue AND idempotency_hash = :idem');
+                $lookup->execute(['queue' => $message->queue, 'idem' => $idempotencyHash]);
+                $existing = $lookup->fetchColumn();
+                if (is_string($existing)) {
+                    return new EnqueueResult($existing, true);
+                }
+            } catch (PDOException) {
+                throw new QueueDriverException('PDO queue enqueue failed. Check the schema and database availability.');
+            }
+        }
+        throw new QueueDriverException('A message with this ID already exists in the PDO queue.');
     }
 
+    /**
+     * Must not run inside a transaction open on the same connection: the reservation commits on its own, so the
+     * lease is visible to other workers at once and the caller's work is never committed or rolled back by it.
+     */
     public function reserve(string $queue, string $ownerToken, DateTimeImmutable $now, DateTimeImmutable $leaseUntil, ?string $messageId = null): ?Lease
     {
         QueueNames::assertValid($queue);
@@ -93,52 +122,20 @@ final class PdoQueueDriver implements QueueDriverInterface
         if ($leaseUntilMs <= $nowMs || preg_match('/\A[a-f0-9]{48}\z/D', $ownerToken) !== 1) {
             throw new QueueDriverException('Lease reservation parameters are invalid.');
         }
-        try {
-            if ($this->driverName === 'sqlite') {
-                $this->pdo->exec('BEGIN IMMEDIATE');
-            } else {
-                $this->pdo->beginTransaction();
+        for ($quarantined = 0; $quarantined < self::QUARANTINE_BUDGET; $quarantined++) {
+            $outcome = $this->transactional(
+                fn (): Lease|bool => $this->reserveOnce($queue, $ownerToken, $now, $nowMs, $leaseUntil, $leaseUntilMs, $messageId),
+                'PDO queue reservation failed. Check database availability and schema.',
+            );
+            if ($outcome instanceof Lease) {
+                return $outcome;
             }
-            $sql = 'SELECT message_id, payload FROM ' . $this->tableSql()
-                . ' WHERE status = :status AND queue_name = :queue AND available_at_ms <= :now';
-            $parameters = ['status' => 'ready', 'queue' => $queue, 'now' => $nowMs];
-            if ($messageId !== null) {
-                $sql .= ' AND message_id = :message_id';
-                $parameters['message_id'] = $messageId;
-            }
-            $sql .= ' ORDER BY priority DESC, available_at_ms ASC, created_at_ms ASC, message_id ASC LIMIT 1';
-            if ($this->driverName !== 'sqlite') {
-                $sql .= ' FOR UPDATE SKIP LOCKED';
-            }
-            $select = $this->pdo->prepare($sql);
-            $select->execute($parameters);
-            $row = $select->fetch(PDO::FETCH_ASSOC);
-            if (!is_array($row)) {
-                $this->commit();
+            if ($outcome === false || $messageId !== null) {
                 return null;
             }
-            $envelope = $this->decodeEnvelope($row['payload']);
-            $reserved = $envelope->reservedAt($now);
-            $update = $this->pdo->prepare('UPDATE ' . $this->tableSql()
-                . ' SET status = :leased, payload = :payload, attempt = :attempt, lease_token = :token, lease_until_ms = :until '
-                . 'WHERE message_id = :id AND status = :ready');
-            $update->execute(['leased' => 'leased', 'payload' => $this->codec->encode($reserved), 'attempt' => $reserved->attempt,
-                'token' => $ownerToken, 'until' => $leaseUntilMs, 'id' => $row['message_id'], 'ready' => 'ready']);
-            if ($update->rowCount() !== 1) {
-                throw new QueueDriverException('PDO queue reservation lost its atomic update.');
-            }
-            $this->commit();
-            return new Lease($reserved, $ownerToken, $leaseUntil);
-        } catch (InvalidMessageException $failure) {
-            $this->rollback();
-            throw new QueueDriverException('PDO queue contains an invalid stored message. Repair or quarantine the row before processing.');
-        } catch (PDOException) {
-            $this->rollback();
-            throw new QueueDriverException('PDO queue reservation failed. Check database availability and schema.');
-        } catch (QueueDriverException $failure) {
-            $this->rollback();
-            throw $failure;
         }
+
+        return null;
     }
 
     public function acknowledge(Lease $lease, DateTimeImmutable $now): void
@@ -156,18 +153,39 @@ final class PdoQueueDriver implements QueueDriverInterface
         }
     }
 
+    public function renew(Lease $lease, DateTimeImmutable $leaseUntil, DateTimeImmutable $now): Lease
+    {
+        $nowMs = Timestamp::toMilliseconds($now);
+        $untilMs = Timestamp::toMilliseconds($leaseUntil);
+        if ($untilMs <= $nowMs) {
+            throw new QueueDriverException('A renewed lease must end after the current time.');
+        }
+        try {
+            $statement = $this->pdo->prepare('UPDATE ' . $this->tableSql() . ' SET lease_until_ms = :until '
+                . 'WHERE message_id = :id AND status = :leased AND lease_token = :token AND lease_until_ms > :now');
+            $statement->execute(['until' => $untilMs, 'id' => $lease->envelope->message->id, 'leased' => 'leased',
+                'token' => $lease->tokenForDriver(), 'now' => $nowMs]);
+            if ($statement->rowCount() !== 1 && !$this->stillOwned($lease, $untilMs)) {
+                throw new LeaseOwnershipException('Lease is expired or no longer owned by this delivery.');
+            }
+        } catch (PDOException) {
+            throw new QueueDriverException('PDO queue lease renewal failed.');
+        }
+
+        return new Lease($lease->envelope, $lease->tokenForDriver(), $leaseUntil);
+    }
+
     public function release(Lease $lease, DateTimeImmutable $availableAt, FailureRecord $failure, DateTimeImmutable $now): void
     {
-        $envelope = $lease->envelope->rescheduled($availableAt, $lease->envelope->attempt);
         try {
             $statement = $this->pdo->prepare('UPDATE ' . $this->tableSql()
-                . ' SET status = :ready, payload = :payload, available_at_ms = :available, lease_token = NULL, lease_until_ms = NULL, '
+                . ' SET status = :ready, available_at_ms = :available, lease_token = NULL, lease_until_ms = NULL, '
                 . 'failure_type = :failure_type, failure_at_ms = :failure_at, failure_attempt = :failure_attempt '
                 . 'WHERE message_id = :id AND status = :leased AND lease_token = :token AND lease_until_ms > :now');
-            $statement->execute(['ready' => 'ready', 'payload' => $this->codec->encode($envelope),
-                'available' => Timestamp::toMilliseconds($availableAt), 'failure_type' => $failure->type,
-                'failure_at' => Timestamp::toMilliseconds($failure->failedAt), 'failure_attempt' => $failure->attempt,
-                'id' => $envelope->message->id, 'leased' => 'leased', 'token' => $lease->tokenForDriver(), 'now' => Timestamp::toMilliseconds($now)]);
+            $statement->execute(['ready' => 'ready', 'available' => Timestamp::toMilliseconds($availableAt),
+                'failure_type' => $failure->type, 'failure_at' => Timestamp::toMilliseconds($failure->failedAt),
+                'failure_attempt' => $failure->attempt, 'id' => $lease->envelope->message->id, 'leased' => 'leased',
+                'token' => $lease->tokenForDriver(), 'now' => Timestamp::toMilliseconds($now)]);
             if ($statement->rowCount() !== 1) {
                 throw new LeaseOwnershipException('Lease is expired or no longer owned by this delivery.');
             }
@@ -195,57 +213,26 @@ final class PdoQueueDriver implements QueueDriverInterface
         }
     }
 
+    /** One set-based UPDATE: concurrent recoveries never recover the same lease twice and nothing is decoded. */
     public function recoverExpired(DateTimeImmutable $now, int $maxAttempts): int
     {
         if ($maxAttempts < 1 || $maxAttempts > 100) {
             throw new QueueDriverException('Maximum attempts must be between 1 and 100.');
         }
         $nowMs = Timestamp::toMilliseconds($now);
-        try {
-            if ($this->driverName === 'sqlite') {
-                $this->pdo->exec('BEGIN IMMEDIATE');
-            } else {
-                $this->pdo->beginTransaction();
-            }
-            $sql = 'SELECT message_id, payload, lease_token FROM ' . $this->tableSql()
-                . ' WHERE status = :leased AND lease_until_ms <= :now ORDER BY lease_until_ms ASC LIMIT 1000';
-            if ($this->driverName !== 'sqlite') {
-                $sql .= ' FOR UPDATE SKIP LOCKED';
-            }
-            $select = $this->pdo->prepare($sql);
-            $select->execute(['leased' => 'leased', 'now' => $nowMs]);
-            $rows = $select->fetchAll(PDO::FETCH_ASSOC);
-            $update = $this->pdo->prepare('UPDATE ' . $this->tableSql()
-                . ' SET status = :status, payload = :payload, available_at_ms = :available, lease_token = NULL, lease_until_ms = NULL, '
-                . 'failure_type = :failure_type, failure_at_ms = :failure_at, failure_attempt = :failure_attempt '
-                . 'WHERE message_id = :id AND status = :leased AND lease_token = :token AND lease_until_ms <= :now');
-            $recovered = 0;
-            foreach ($rows as $row) {
-                if (!is_array($row)) {
-                    throw new QueueDriverException('PDO lease recovery returned malformed rows.');
-                }
-                $envelope = $this->decodeEnvelope($this->rowString($row, 'payload'));
-                $failed = $envelope->attempt >= $maxAttempts;
-                $next = $failed ? $envelope : $envelope->rescheduled($now, $envelope->attempt);
-                $failure = new FailureRecord($envelope->attempt, $now, LeaseExpiredException::class);
-                $update->execute(['status' => $failed ? 'failed' : 'ready', 'payload' => $this->codec->encode($next),
-                    'available' => Timestamp::toMilliseconds($next->availableAt), 'failure_type' => $failure->type,
-                    'failure_at' => $nowMs, 'failure_attempt' => $failure->attempt, 'id' => $this->rowString($row, 'message_id'),
-                    'leased' => 'leased', 'token' => $this->rowString($row, 'lease_token'), 'now' => $nowMs]);
-                $recovered += $update->rowCount();
-            }
-            $this->commit();
-            return $recovered;
-        } catch (InvalidMessageException) {
-            $this->rollback();
-            throw new QueueDriverException('PDO queue contains an invalid stored message during lease recovery.');
-        } catch (PDOException) {
-            $this->rollback();
-            throw new QueueDriverException('PDO queue lease recovery failed.');
-        } catch (QueueDriverException $failure) {
-            $this->rollback();
-            throw $failure;
-        }
+
+        return $this->retrying(function () use ($nowMs, $maxAttempts): int {
+            $statement = $this->pdo->prepare('UPDATE ' . $this->tableSql()
+                . ' SET status = CASE WHEN attempt >= :max_status THEN :failed ELSE :ready END, '
+                . 'available_at_ms = CASE WHEN attempt >= :max_available THEN available_at_ms ELSE :now_available END, '
+                . 'lease_token = NULL, lease_until_ms = NULL, failure_type = :failure_type, failure_at_ms = :failure_at, '
+                . 'failure_attempt = attempt WHERE status = :leased AND lease_until_ms <= :now');
+            $statement->execute(['max_status' => $maxAttempts, 'failed' => 'failed', 'ready' => 'ready',
+                'max_available' => $maxAttempts, 'now_available' => $nowMs, 'failure_type' => LeaseExpiredException::class,
+                'failure_at' => $nowMs, 'leased' => 'leased', 'now' => $nowMs]);
+
+            return $statement->rowCount();
+        }, 'PDO queue lease recovery failed.');
     }
 
     public function listFailed(string $queue = 'default', int $limit = 100): array
@@ -255,7 +242,8 @@ final class PdoQueueDriver implements QueueDriverInterface
             throw new QueueDriverException('Failed message limit must be between 1 and 1000.');
         }
         try {
-            $statement = $this->pdo->prepare('SELECT payload, failure_type, failure_at_ms, failure_attempt FROM ' . $this->tableSql()
+            $statement = $this->pdo->prepare('SELECT message_id, queue_name, payload, attempt, available_at_ms, failure_type, failure_at_ms, '
+                . 'failure_attempt FROM ' . $this->tableSql()
                 . ' WHERE status = :failed AND queue_name = :queue ORDER BY failure_at_ms DESC, message_id DESC LIMIT ' . $limit);
             $statement->execute(['failed' => 'failed', 'queue' => $queue]);
             $items = [];
@@ -263,8 +251,7 @@ final class PdoQueueDriver implements QueueDriverInterface
                 if (!is_array($row)) {
                     throw new QueueDriverException('PDO failed queue returned malformed rows.');
                 }
-                $envelope = $this->decodeEnvelope($this->rowString($row, 'payload'));
-                $items[] = new FailedMessage($envelope, new FailureRecord($this->rowInteger($row, 'failure_attempt'),
+                $items[] = new FailedMessage($this->storedEnvelope($row), new FailureRecord($this->rowInteger($row, 'failure_attempt'),
                     Timestamp::fromMilliseconds($this->rowInteger($row, 'failure_at_ms')), $this->rowString($row, 'failure_type')));
             }
             return $items;
@@ -275,42 +262,195 @@ final class PdoQueueDriver implements QueueDriverInterface
         }
     }
 
+    /** One guarded UPDATE: of two concurrent retries of the same message exactly one succeeds. */
     public function retryFailed(string $messageId, DateTimeImmutable $availableAt, string $queue = 'default'): bool
     {
         QueueNames::assertValid($queue);
         try {
-            $select = $this->pdo->prepare('SELECT payload FROM ' . $this->tableSql() . ' WHERE message_id = :id AND status = :failed AND queue_name = :queue');
-            $select->execute(['id' => $messageId, 'failed' => 'failed', 'queue' => $queue]);
-            $payload = $select->fetchColumn();
-            if (!is_string($payload)) {
-                return false;
-            }
-            $envelope = $this->decodeEnvelope($payload)->rescheduled($availableAt, 0);
             $update = $this->pdo->prepare('UPDATE ' . $this->tableSql()
-                . ' SET status = :ready, payload = :payload, attempt = 0, available_at_ms = :available, lease_token = NULL, '
+                . ' SET status = :ready, attempt = 0, available_at_ms = :available, lease_token = NULL, '
                 . 'lease_until_ms = NULL, failure_type = NULL, failure_at_ms = NULL, failure_attempt = NULL '
                 . 'WHERE message_id = :id AND status = :failed AND queue_name = :queue');
-            $update->execute(['ready' => 'ready', 'payload' => $this->codec->encode($envelope),
-                'available' => Timestamp::toMilliseconds($availableAt), 'id' => $messageId, 'failed' => 'failed', 'queue' => $queue]);
+            $update->execute(['ready' => 'ready', 'available' => Timestamp::toMilliseconds($availableAt), 'id' => $messageId,
+                'failed' => 'failed', 'queue' => $queue]);
             return $update->rowCount() === 1;
-        } catch (InvalidMessageException) {
-            throw new QueueDriverException('PDO failed queue contains an invalid stored message.');
         } catch (PDOException) {
             throw new QueueDriverException('PDO failed queue retry failed.');
         }
     }
 
-    private function tableSql(): string
+    /** MySQL counts changed rows only: a renewal to the stored deadline matches the row without changing it. */
+    private function stillOwned(Lease $lease, int $untilMs): bool
     {
-        return $this->quote . $this->table . $this->quote;
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM ' . $this->tableSql()
+            . ' WHERE message_id = :id AND status = :leased AND lease_token = :token AND lease_until_ms = :until');
+        $statement->execute(['id' => $lease->envelope->message->id, 'leased' => 'leased', 'token' => $lease->tokenForDriver(), 'until' => $untilMs]);
+
+        return (int) $statement->fetchColumn() === 1;
     }
 
-    private function decodeEnvelope(mixed $payload): Envelope
+    /** @return Lease|bool a lease, false when nothing is ready, true when a row was quarantined */
+    private function reserveOnce(string $queue, string $ownerToken, DateTimeImmutable $now, int $nowMs, DateTimeImmutable $leaseUntil,
+        int $leaseUntilMs, ?string $messageId): Lease|bool
     {
+        $sql = 'SELECT message_id, queue_name, payload, attempt, available_at_ms FROM ' . $this->tableSql()
+            . ' WHERE status = :status AND queue_name = :queue AND available_at_ms <= :now';
+        $parameters = ['status' => 'ready', 'queue' => $queue, 'now' => $nowMs];
+        if ($messageId !== null) {
+            $sql .= ' AND message_id = :message_id';
+            $parameters['message_id'] = $messageId;
+        }
+        $sql .= ' ORDER BY priority DESC, available_at_ms ASC, created_at_ms ASC, message_id ASC LIMIT 1';
+        if ($this->driverName !== 'sqlite') {
+            $sql .= ' FOR UPDATE SKIP LOCKED';
+        }
+        $select = $this->pdo->prepare($sql);
+        $select->execute($parameters);
+        $row = $select->fetch(PDO::FETCH_ASSOC);
+        $select->closeCursor();
+        if (!is_array($row)) {
+            return false;
+        }
+        $id = $this->rowString($row, 'message_id');
+        try {
+            $reserved = $this->storedEnvelope($row)->reservedAt($now);
+        } catch (InvalidMessageException|QueueDriverException) {
+            $quarantine = $this->pdo->prepare('UPDATE ' . $this->tableSql()
+                . ' SET status = :invalid, failure_type = :failure_type, failure_at_ms = :failure_at, failure_attempt = attempt '
+                . 'WHERE message_id = :id AND status = :ready');
+            $quarantine->execute(['invalid' => self::STATUS_INVALID, 'failure_type' => InvalidMessageException::class,
+                'failure_at' => $nowMs, 'id' => $id, 'ready' => 'ready']);
+
+            return true;
+        }
+        $update = $this->pdo->prepare('UPDATE ' . $this->tableSql()
+            . ' SET status = :leased, attempt = :attempt, lease_token = :token, lease_until_ms = :until '
+            . 'WHERE message_id = :id AND status = :ready');
+        $update->execute(['leased' => 'leased', 'attempt' => $reserved->attempt, 'token' => $ownerToken, 'until' => $leaseUntilMs,
+            'id' => $id, 'ready' => 'ready']);
+        if ($update->rowCount() !== 1) {
+            throw new QueueDriverException('PDO queue reservation lost its atomic update.');
+        }
+
+        return new Lease($reserved, $ownerToken, $leaseUntil);
+    }
+
+    /**
+     * The envelope of a row: the immutable stored payload with the authoritative attempt and availability
+     * columns. A payload that does not belong to its row (another ID or queue) is rejected as tampered.
+     *
+     * @param array<array-key, mixed> $row
+     */
+    private function storedEnvelope(array $row): Envelope
+    {
+        $payload = $row['payload'] ?? null;
         if (!is_string($payload)) {
             throw new InvalidMessageException('Stored payload is not text.');
         }
-        return $this->codec->decode($payload);
+        $envelope = $this->codec->decode($payload);
+        if ($envelope->message->id !== $this->rowString($row, 'message_id') || $envelope->message->queue !== $this->rowString($row, 'queue_name')) {
+            throw new InvalidMessageException('Stored payload does not belong to its row.');
+        }
+
+        return $envelope->rescheduled(Timestamp::fromMilliseconds($this->rowInteger($row, 'available_at_ms')), $this->rowInteger($row, 'attempt'));
+    }
+
+    /**
+     * Run $operation in a transaction this driver opens and owns, retrying deadlocks and serialization
+     * failures. A transaction already open on the connection is refused and left untouched.
+     *
+     * @template T
+     * @param callable(): T $operation
+     * @return T
+     */
+    private function transactional(callable $operation, string $error): mixed
+    {
+        if ($this->pdo->inTransaction()) {
+            throw new QueueDriverException('PDO queue reservation must not run inside an open transaction on the same connection. '
+                . 'Use a dedicated connection for workers.');
+        }
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                if ($this->driverName === 'sqlite') {
+                    $this->pdo->exec('BEGIN IMMEDIATE');
+                } else {
+                    $this->pdo->beginTransaction();
+                }
+            } catch (PDOException $failure) {
+                if ($attempt < self::TRANSACTION_ATTEMPTS && $this->isTransient($failure)) {
+                    continue;
+                }
+                throw new QueueDriverException($error);
+            }
+            try {
+                $result = $operation();
+                $this->commit();
+
+                return $result;
+            } catch (PDOException $failure) {
+                $this->rollback();
+                if ($attempt < self::TRANSACTION_ATTEMPTS && $this->isTransient($failure)) {
+                    continue;
+                }
+                throw new QueueDriverException($error);
+            } catch (InvalidMessageException) {
+                $this->rollback();
+                throw new QueueDriverException('PDO queue contains invalid stored metadata.');
+            } catch (\Throwable $failure) {
+                $this->rollback();
+                throw $failure;
+            }
+        }
+    }
+
+    /**
+     * Run one autocommit statement, retrying deadlocks. Inside a caller's transaction it runs once: a deadlock
+     * there has already rolled the caller's work back, which only the caller can handle.
+     *
+     * @template T
+     * @param callable(): T $operation
+     * @return T
+     */
+    private function retrying(callable $operation, string $error): mixed
+    {
+        $attempts = $this->pdo->inTransaction() ? 1 : self::TRANSACTION_ATTEMPTS;
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                return $operation();
+            } catch (PDOException $failure) {
+                if ($attempt < $attempts && $this->isTransient($failure)) {
+                    continue;
+                }
+                throw new QueueDriverException($error);
+            }
+        }
+    }
+
+    /** Deadlock, serialization failure, lock wait timeout or a busy SQLite database. */
+    private function isTransient(PDOException $failure): bool
+    {
+        $state = $failure->errorInfo[0] ?? (is_string($failure->getCode()) ? $failure->getCode() : null);
+        $code = $failure->errorInfo[1] ?? null;
+        if (in_array($state, ['40001', '40P01'], true)) {
+            return true;
+        }
+        if ($this->driverName === 'mysql') {
+            return in_array($code, [1205, 1213], true);
+        }
+
+        return $this->driverName === 'sqlite' && in_array($code, [5, 6], true);
+    }
+
+    private function isUniqueViolation(PDOException $failure): bool
+    {
+        $state = $failure->errorInfo[0] ?? (is_string($failure->getCode()) ? $failure->getCode() : null);
+
+        return $state === '23000' || $state === '23505';
+    }
+
+    private function tableSql(): string
+    {
+        return $this->quote . $this->table . $this->quote;
     }
 
     /** @param array<array-key, mixed> $row */
@@ -330,7 +470,7 @@ final class PdoQueueDriver implements QueueDriverInterface
         if (is_int($value)) {
             return $value;
         }
-        if (is_string($value) && preg_match('/\A-?[0-9]+\z/D', $value) === 1) {
+        if (is_string($value) && preg_match('/\A-?[0-9]{1,18}\z/D', $value) === 1) {
             return (int) $value;
         }
         throw new QueueDriverException('PDO queue returned malformed integer metadata.');
@@ -345,6 +485,7 @@ final class PdoQueueDriver implements QueueDriverInterface
         }
     }
 
+    /** Only ever called for a transaction this driver began. */
     private function rollback(): void
     {
         try {

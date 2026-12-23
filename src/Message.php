@@ -46,6 +46,9 @@ final class Message
         if ($idempotencyKey !== null && preg_match('/\A[A-Za-z0-9._:-]{1,128}\z/D', $idempotencyKey) !== 1) {
             throw new InvalidMessageException('Idempotency keys must be 1 to 128 safe ASCII characters.');
         }
+        if ($availableAt !== null) {
+            Timestamp::toMilliseconds($availableAt); // refuses dates a driver could store but never decode
+        }
         $this->id = $id ?? self::newId();
         if (preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/D', $this->id) !== 1) {
             throw new InvalidMessageException('Message ID must be a lowercase UUID version 4.');

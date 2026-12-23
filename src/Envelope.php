@@ -19,6 +19,8 @@ final class Envelope
         if ($attempt < 0 || $attempt > 1_000_000) {
             throw new InvalidMessageException('Envelope attempt count is outside the supported range.');
         }
+        Timestamp::toMilliseconds($createdAt);
+        Timestamp::toMilliseconds($availableAt);
     }
 
     public static function initial(Message $message, DateTimeImmutable $createdAt): self

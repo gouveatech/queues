@@ -13,7 +13,10 @@ final class JsonData
     public const MAX_PAYLOAD_BYTES = 65_536;
     public const MAX_METADATA_BYTES = 8_192;
     public const MAX_DEPTH = 16;
-    private const MAX_NODES = 4_096;
+    public const MAX_NODES = 4_096;
+
+    /** JSON nesting json_decode() needs for a value validated with MAX_DEPTH: the scalar level counts too. */
+    public const JSON_DEPTH = self::MAX_DEPTH + 1;
 
     /**
      * @param array<array-key, mixed> $data
@@ -50,7 +53,7 @@ final class JsonData
             throw new InvalidMessageException($label . ' exceeds the configured JSON size limit.');
         }
         try {
-            $decoded = json_decode($json, true, self::MAX_DEPTH, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+            $decoded = json_decode($json, true, self::JSON_DEPTH, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
         } catch (JsonException) {
             throw new InvalidMessageException($label . ' is not valid JSON.');
         }
@@ -59,6 +62,31 @@ final class JsonData
         }
 
         return self::validate($decoded, $maxBytes, $label);
+    }
+
+    /**
+     * Decode a document whose parts are validated by their own owners (an envelope: Message validates its payload
+     * and metadata with the real limits). Only the size and the nesting the parts may legitimately reach are
+     * checked here, so every message the constructor accepts can be decoded again.
+     *
+     * @param int<0, 8> $wrapperDepth
+     * @return array<array-key, mixed>
+     */
+    public static function decodeDocument(string $json, int $maxBytes, int $wrapperDepth, string $label): array
+    {
+        if (strlen($json) > $maxBytes) {
+            throw new InvalidMessageException($label . ' exceeds the configured JSON size limit.');
+        }
+        try {
+            $decoded = json_decode($json, true, self::JSON_DEPTH + $wrapperDepth, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+        } catch (JsonException) {
+            throw new InvalidMessageException($label . ' is not valid JSON.');
+        }
+        if (!is_array($decoded)) {
+            throw new InvalidMessageException($label . ' must decode to an object or array.');
+        }
+
+        return $decoded;
     }
 
     private static function validateValue(mixed $value, int $depth, int &$nodes, string $label): void

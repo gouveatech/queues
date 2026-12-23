@@ -27,6 +27,12 @@ interface QueueDriverInterface extends FailedQueueInterface
 
     public function acknowledge(Lease $lease, DateTimeImmutable $now): void;
 
+    /**
+     * Extend a lease that is still owned and unexpired, so a handler that needs longer than the lease is not
+     * delivered again while it runs. Throws LeaseOwnershipException when the lease expired or was recovered.
+     */
+    public function renew(Lease $lease, DateTimeImmutable $leaseUntil, DateTimeImmutable $now): Lease;
+
     public function release(Lease $lease, DateTimeImmutable $availableAt, FailureRecord $failure, DateTimeImmutable $now): void;
 
     public function fail(Lease $lease, FailureRecord $failure, DateTimeImmutable $now): void;

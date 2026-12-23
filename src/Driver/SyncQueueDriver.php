@@ -73,7 +73,8 @@ final class SyncQueueDriver implements QueueDriverInterface
             $b = $this->records[$right]['envelope'];
             return ($b->message->priority <=> $a->message->priority)
                 ?: (Timestamp::toMilliseconds($a->availableAt) <=> Timestamp::toMilliseconds($b->availableAt))
-                ?: (Timestamp::toMilliseconds($a->createdAt) <=> Timestamp::toMilliseconds($b->createdAt));
+                ?: (Timestamp::toMilliseconds($a->createdAt) <=> Timestamp::toMilliseconds($b->createdAt))
+                ?: strcmp($left, $right);
         });
         $id = $candidates[0] ?? null;
         if ($id === null) {
@@ -96,6 +97,19 @@ final class SyncQueueDriver implements QueueDriverInterface
             unset($this->idempotency[$record['envelope']->message->queue . ':' . $fingerprint]);
         }
         unset($this->records[$id]);
+    }
+
+    public function renew(Lease $lease, DateTimeImmutable $leaseUntil, DateTimeImmutable $now): Lease
+    {
+        $record = $this->ownedRecord($lease, $now);
+        $untilMs = Timestamp::toMilliseconds($leaseUntil);
+        if ($untilMs <= Timestamp::toMilliseconds($now)) {
+            throw new QueueDriverException('A renewed lease must end after the current time.');
+        }
+        $record['expires'] = $untilMs;
+        $this->records[$lease->envelope->message->id] = $record;
+
+        return new Lease($lease->envelope, $lease->tokenForDriver(), $leaseUntil);
     }
 
     public function release(Lease $lease, DateTimeImmutable $availableAt, FailureRecord $failure, DateTimeImmutable $now): void

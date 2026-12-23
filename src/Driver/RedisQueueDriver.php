@@ -23,9 +23,26 @@ use GouveaTech\Queues\QueueNames;
 use GouveaTech\Queues\Timestamp;
 use Throwable;
 
-/** Redis driver. Every state transition is one Lua script; keys for each queue share a cluster hash tag. */
+/**
+ * Redis driver. Every state transition is one Lua script; keys for each queue share a cluster hash tag.
+ * The payload hash holds the envelope as enqueued and is never rewritten; attempt, priority and availability
+ * live in the meta hash, so Lua never decodes or re-encodes JSON. Undecodable entries are quarantined in the
+ * `invalid` sorted set instead of blocking the queue.
+ */
 final class RedisQueueDriver implements QueueDriverInterface
 {
+    /** Reads "attempt|priority|available_at_ms" from the meta hash; nil for a missing or malformed entry. */
+    private const META_LUA = <<<'LUA'
+local function meta(key, id)
+  local value = redis.call('HGET', key, id)
+  if not value then return nil end
+  local attempt, priority, available = string.match(value, '^(%d+)|(%d)|(%d+)$')
+  if not attempt or string.len(attempt) > 7 or string.len(available) > 15 then return nil end
+  return tonumber(attempt), priority, available
+end
+
+LUA;
+
     private readonly EnvelopeCodec $codec;
     private readonly Closure $redisEval;
 
@@ -65,6 +82,7 @@ final class RedisQueueDriver implements QueueDriverInterface
     {
         $message = $envelope->message;
         $this->registerQueue($message->queue);
+        $this->persistQueueName($message->queue);
         $keys = $this->keys($message->queue);
         $idem = IdempotencyKey::fingerprint($message) ?? '';
         $script = <<<'LUA'
@@ -74,13 +92,14 @@ if ARGV[5] ~= '' then
 end
 if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 then return {'', -1} end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+redis.call('HSET', KEYS[4], ARGV[1], ARGV[6] .. '|' .. ARGV[3] .. '|' .. ARGV[4])
 if ARGV[5] ~= '' then redis.call('HSET', KEYS[2], ARGV[5], ARGV[1]) end
 redis.call('ZADD', KEYS[3], ARGV[4], ARGV[1])
 return {ARGV[1], 0}
 LUA;
-        $result = $this->eval($script, [$keys['messages'], $keys['idempotency'], $keys['ready'][$message->priority],
+        $result = $this->eval($script, [$keys['messages'], $keys['idempotency'], $keys['ready'][$message->priority], $keys['meta'],
             $message->id, $this->codec->encode($envelope), (string) $message->priority,
-            (string) Timestamp::toMilliseconds($envelope->availableAt), $idem], 3);
+            (string) Timestamp::toMilliseconds($envelope->availableAt), $idem, (string) $envelope->attempt], 4);
         if (!is_array($result) || !isset($result[0], $result[1]) || !is_string($result[0])) {
             throw new QueueDriverException('Redis queue enqueue returned an invalid result.');
         }
@@ -100,49 +119,69 @@ LUA;
             throw new QueueDriverException('Lease reservation parameters are invalid.');
         }
         $keys = $this->keys($queue);
-        $script = <<<'LUA'
-local found = ''
-local foundPriority = -1
-if ARGV[3] ~= '' then
-  for priority = 9, 0, -1 do
-    local score = redis.call('ZSCORE', KEYS[priority + 7], ARGV[3])
-    if score and tonumber(score) <= tonumber(ARGV[1]) then found = ARGV[3]; foundPriority = priority; break end
+        // Lua never decodes the payload: the attempt lives in the meta hash, so numbers in the payload are never
+        // re-encoded by cjson (which keeps 14 significant digits). An ID without payload or with broken meta is
+        // moved out of the ready set instead of blocking the queue.
+        $script = self::META_LUA . <<<'LUA'
+for _ = 1, 64 do
+  local found = ''
+  local foundPriority = -1
+  if ARGV[3] ~= '' then
+    for priority = 9, 0, -1 do
+      local score = redis.call('ZSCORE', KEYS[priority + 9], ARGV[3])
+      if score and tonumber(score) <= tonumber(ARGV[1]) then found = ARGV[3]; foundPriority = priority; break end
+    end
+  else
+    for priority = 9, 0, -1 do
+      local ids = redis.call('ZRANGEBYSCORE', KEYS[priority + 9], '-inf', ARGV[1], 'LIMIT', 0, 1)
+      if #ids > 0 then found = ids[1]; foundPriority = priority; break end
+    end
   end
-else
-  for priority = 9, 0, -1 do
-    local ids = redis.call('ZRANGEBYSCORE', KEYS[priority + 7], '-inf', ARGV[1], 'LIMIT', 0, 1)
-    if #ids > 0 then found = ids[1]; foundPriority = priority; break end
+  if found == '' then return {} end
+  redis.call('ZREM', KEYS[foundPriority + 9], found)
+  local payload = redis.call('HGET', KEYS[1], found)
+  local attempt, priority, available = meta(KEYS[7], found)
+  if not payload then
+    redis.call('HDEL', KEYS[7], found)
+  elseif not attempt then
+    redis.call('ZADD', KEYS[8], ARGV[1], found)
+  else
+    attempt = attempt + 1
+    redis.call('HSET', KEYS[7], found, string.format('%d', attempt) .. '|' .. priority .. '|' .. available)
+    redis.call('HSET', KEYS[4], found, ARGV[2])
+    redis.call('ZADD', KEYS[3], ARGV[4], found)
+    return {found, payload, string.format('%d', attempt), available}
   end
+  if ARGV[3] ~= '' then return {} end
 end
-if found == '' then return {} end
-local payload = redis.call('HGET', KEYS[1], found)
-if not payload then return {} end
-local envelope = cjson.decode(payload)
-envelope.attempt = tonumber(envelope.attempt or 0) + 1
-payload = cjson.encode(envelope)
-redis.call('ZREM', KEYS[foundPriority + 7], found)
-redis.call('HSET', KEYS[1], found, payload)
-redis.call('HSET', KEYS[4], found, ARGV[2])
-redis.call('ZADD', KEYS[3], ARGV[4], found)
-return {found, payload}
+return {}
 LUA;
-        $result = $this->eval($script, [$keys['messages'], $keys['idempotency'], $keys['leases'], $keys['tokens'], $keys['failures'],
-            $keys['dead'], ...$keys['ready'], (string) $nowMs, $ownerToken, $messageId ?? '', (string) $untilMs], 16);
-        if (!is_array($result)) {
-            throw new QueueDriverException('Redis queue reservation returned an invalid result.');
+        for ($quarantined = 0; $quarantined < 64; $quarantined++) {
+            $result = $this->eval($script, [$keys['messages'], $keys['idempotency'], $keys['leases'], $keys['tokens'], $keys['failures'],
+                $keys['dead'], $keys['meta'], $keys['invalid'], ...$keys['ready'],
+                (string) $nowMs, $ownerToken, $messageId ?? '', (string) $untilMs], 18);
+            if (!is_array($result)) {
+                throw new QueueDriverException('Redis queue reservation returned an invalid result.');
+            }
+            if ($result === []) {
+                return null;
+            }
+            if (!isset($result[0], $result[1], $result[2], $result[3]) || !is_string($result[0]) || !is_string($result[1])) {
+                throw new QueueDriverException('Redis queue reservation returned malformed data.');
+            }
+            try {
+                $envelope = $this->storedEnvelope($result[0], $queue, $result[1], $this->integerResult($result[2]), $this->integerResult($result[3]));
+            } catch (InvalidMessageException) {
+                $this->quarantine($keys, $result[0], $ownerToken, $nowMs, $this->integerResult($result[2]));
+                if ($messageId !== null) {
+                    return null;
+                }
+                continue;
+            }
+            return new Lease($envelope, $ownerToken, $leaseUntil);
         }
-        if ($result === []) {
-            return null;
-        }
-        if (!isset($result[0], $result[1]) || !is_string($result[0]) || !is_string($result[1])) {
-            throw new QueueDriverException('Redis queue reservation returned malformed data.');
-        }
-        try {
-            $envelope = $this->codec->decode($result[1]);
-        } catch (InvalidMessageException) {
-            throw new QueueDriverException('Redis queue contains an invalid stored message. Repair or quarantine it before processing.');
-        }
-        return new Lease($envelope, $ownerToken, $leaseUntil);
+
+        return null;
     }
 
     public function acknowledge(Lease $lease, DateTimeImmutable $now): void
@@ -156,35 +195,66 @@ if redis.call('HGET', KEYS[4], id) ~= ARGV[2] then return 0 end
 local expires = redis.call('ZSCORE', KEYS[3], id)
 if not expires or tonumber(expires) <= tonumber(ARGV[3]) then return 0 end
 redis.call('HDEL', KEYS[1], id); redis.call('HDEL', KEYS[4], id); redis.call('HDEL', KEYS[5], id); redis.call('ZREM', KEYS[3], id)
-if ARGV[4] ~= '' then redis.call('HDEL', KEYS[2], ARGV[4]) end
+redis.call('HDEL', KEYS[6], id)
+if ARGV[4] ~= '' and redis.call('HGET', KEYS[2], ARGV[4]) == id then redis.call('HDEL', KEYS[2], ARGV[4]) end
 return 1
 LUA;
         $result = $this->eval($script, [$keys['messages'], $keys['idempotency'], $keys['leases'], $keys['tokens'], $keys['failures'],
-            $message->id, $lease->tokenForDriver(), (string) Timestamp::toMilliseconds($now), $idem], 5);
+            $keys['meta'], $message->id, $lease->tokenForDriver(), (string) Timestamp::toMilliseconds($now), $idem], 6);
         if ($this->integerResult($result) !== 1) {
             throw new LeaseOwnershipException('Lease is expired or no longer owned by this delivery.');
         }
     }
 
+    public function renew(Lease $lease, DateTimeImmutable $leaseUntil, DateTimeImmutable $now): Lease
+    {
+        $nowMs = Timestamp::toMilliseconds($now);
+        $untilMs = Timestamp::toMilliseconds($leaseUntil);
+        if ($untilMs <= $nowMs) {
+            throw new QueueDriverException('A renewed lease must end after the current time.');
+        }
+        $keys = $this->keys($lease->envelope->message->queue);
+        $script = <<<'LUA'
+local id = ARGV[1]
+if redis.call('HGET', KEYS[2], id) ~= ARGV[2] then return 0 end
+local expires = redis.call('ZSCORE', KEYS[1], id)
+if not expires or tonumber(expires) <= tonumber(ARGV[3]) then return 0 end
+redis.call('ZADD', KEYS[1], ARGV[4], id)
+return 1
+LUA;
+        $result = $this->eval($script, [$keys['leases'], $keys['tokens'], $lease->envelope->message->id, $lease->tokenForDriver(),
+            (string) $nowMs, (string) $untilMs], 2);
+        if ($this->integerResult($result) !== 1) {
+            throw new LeaseOwnershipException('Lease is expired or no longer owned by this delivery.');
+        }
+
+        return new Lease($lease->envelope, $lease->tokenForDriver(), $leaseUntil);
+    }
+
     public function release(Lease $lease, DateTimeImmutable $availableAt, FailureRecord $failure, DateTimeImmutable $now): void
     {
         $keys = $this->keys($lease->envelope->message->queue);
-        $envelope = $lease->envelope->rescheduled($availableAt, $lease->envelope->attempt);
-        $script = <<<'LUA'
+        $script = self::META_LUA . <<<'LUA'
 local id = ARGV[1]
 if redis.call('HGET', KEYS[4], id) ~= ARGV[2] then return 0 end
 local expires = redis.call('ZSCORE', KEYS[3], id)
 if not expires or tonumber(expires) <= tonumber(ARGV[3]) then return 0 end
-redis.call('HSET', KEYS[1], id, ARGV[4]); redis.call('HSET', KEYS[5], id, ARGV[7])
+local attempt, priority = meta(KEYS[7], id)
+if not attempt then return -1 end
+redis.call('HSET', KEYS[7], id, string.format('%d', attempt) .. '|' .. priority .. '|' .. ARGV[4])
+redis.call('HSET', KEYS[5], id, ARGV[5])
 redis.call('ZREM', KEYS[3], id); redis.call('HDEL', KEYS[4], id)
-redis.call('ZADD', KEYS[7 + tonumber(ARGV[5])], ARGV[6], id)
+redis.call('ZADD', KEYS[9 + tonumber(priority)], ARGV[4], id)
 return 1
 LUA;
-        $result = $this->eval($script, [$keys['messages'], $keys['idempotency'], $keys['leases'], $keys['tokens'], $keys['failures'],
-            $keys['dead'], ...$keys['ready'], $envelope->message->id, $lease->tokenForDriver(), (string) Timestamp::toMilliseconds($now),
-            $this->codec->encode($envelope), (string) $envelope->message->priority, (string) Timestamp::toMilliseconds($availableAt),
-            $this->encodeFailure($failure)], 16);
-        if ($this->integerResult($result) !== 1) {
+        $result = $this->integerResult($this->eval($script, [$keys['messages'], $keys['idempotency'], $keys['leases'], $keys['tokens'],
+            $keys['failures'], $keys['dead'], $keys['meta'], $keys['invalid'], ...$keys['ready'],
+            $lease->envelope->message->id, $lease->tokenForDriver(), (string) Timestamp::toMilliseconds($now),
+            (string) Timestamp::toMilliseconds($availableAt), $this->encodeFailure($failure)], 18));
+        if ($result === -1) {
+            throw new QueueDriverException('Redis queue contains invalid stored metadata.');
+        }
+        if ($result !== 1) {
             throw new LeaseOwnershipException('Lease is expired or no longer owned by this delivery.');
         }
     }
@@ -209,10 +279,14 @@ LUA;
         }
     }
 
+    /** Recovers every queue this namespace ever stored a message in, plus the ones registered in this process. */
     public function recoverExpired(DateTimeImmutable $now, int $maxAttempts): int
     {
         if ($maxAttempts < 1 || $maxAttempts > 100) {
             throw new QueueDriverException('Maximum attempts must be between 1 and 100.');
+        }
+        foreach ($this->persistedQueueNames() as $queue) {
+            $this->registerQueue($queue);
         }
         $total = 0;
         foreach (array_keys($this->knownQueues) as $queue) {
@@ -228,32 +302,33 @@ LUA;
             throw new QueueDriverException('Maximum attempts must be between 1 and 100.');
         }
         $keys = $this->keys($queue);
-        $script = <<<'LUA'
+        $script = self::META_LUA . <<<'LUA'
 local ids = redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', ARGV[1], 'LIMIT', 0, 1000)
 local count = 0
 for _, id in ipairs(ids) do
-  local payload = redis.call('HGET', KEYS[1], id)
-  if payload then
-    local envelope = cjson.decode(payload)
-    local attempt = tonumber(envelope.attempt or 0)
-    local failure = cjson.encode({attempt=attempt, failed_at_ms=tonumber(ARGV[1]), type=ARGV[3]})
+  redis.call('ZREM', KEYS[3], id); redis.call('HDEL', KEYS[4], id)
+  local attempt, priority = meta(KEYS[7], id)
+  if redis.call('HEXISTS', KEYS[1], id) == 0 then
+    redis.call('HDEL', KEYS[7], id)
+  elseif not attempt then
+    redis.call('ZADD', KEYS[8], ARGV[1], id)
+  else
+    local failure = '{"attempt":' .. string.format('%d', attempt) .. ',"failed_at_ms":' .. ARGV[1] .. ',"type":' .. ARGV[3] .. '}'
     redis.call('HSET', KEYS[5], id, failure)
     if attempt >= tonumber(ARGV[2]) then
       redis.call('ZADD', KEYS[6], ARGV[1], id)
     else
-      envelope.available_at_ms = tonumber(ARGV[1])
-      redis.call('HSET', KEYS[1], id, cjson.encode(envelope))
-      redis.call('ZADD', KEYS[tonumber(envelope.message.priority or 0) + 7], ARGV[1], id)
+      redis.call('HSET', KEYS[7], id, string.format('%d', attempt) .. '|' .. priority .. '|' .. ARGV[1])
+      redis.call('ZADD', KEYS[9 + tonumber(priority)], ARGV[1], id)
     end
+    count = count + 1
   end
-  redis.call('ZREM', KEYS[3], id); redis.call('HDEL', KEYS[4], id)
-  count = count + 1
 end
 return count
 LUA;
         return $this->integerResult($this->eval($script, [$keys['messages'], $keys['idempotency'], $keys['leases'], $keys['tokens'],
-            $keys['failures'], $keys['dead'], ...$keys['ready'], (string) Timestamp::toMilliseconds($now),
-            (string) $maxAttempts, LeaseExpiredException::class], 16));
+            $keys['failures'], $keys['dead'], $keys['meta'], $keys['invalid'], ...$keys['ready'],
+            (string) Timestamp::toMilliseconds($now), (string) $maxAttempts, json_encode(LeaseExpiredException::class, JSON_THROW_ON_ERROR)], 18));
     }
 
     public function listFailed(string $queue = 'default', int $limit = 100): array
@@ -263,27 +338,32 @@ LUA;
             throw new QueueDriverException('Failed message limit must be between 1 and 1000.');
         }
         $keys = $this->keys($queue);
-        $script = <<<'LUA'
+        $script = self::META_LUA . <<<'LUA'
 local ids = redis.call('ZREVRANGE', KEYS[2], 0, tonumber(ARGV[1]) - 1)
 local result = {}
 for _, id in ipairs(ids) do
   local payload = redis.call('HGET', KEYS[1], id)
   local failure = redis.call('HGET', KEYS[3], id)
-  if payload and failure then table.insert(result, id); table.insert(result, payload); table.insert(result, failure) end
+  local attempt, _, available = meta(KEYS[4], id)
+  if not payload or not failure or not attempt then return {'invalid'} end
+  table.insert(result, id); table.insert(result, payload); table.insert(result, failure)
+  table.insert(result, string.format('%d', attempt)); table.insert(result, available)
 end
 return result
 LUA;
-        $rows = $this->eval($script, [$keys['messages'], $keys['dead'], $keys['failures'], (string) $limit], 3);
-        if (!is_array($rows) || count($rows) % 3 !== 0) {
-            throw new QueueDriverException('Redis failed queue returned malformed data.');
+        $rows = $this->eval($script, [$keys['messages'], $keys['dead'], $keys['failures'], $keys['meta'], (string) $limit], 4);
+        if (!is_array($rows) || count($rows) % 5 !== 0) {
+            throw new QueueDriverException('Redis failed queue contains invalid stored metadata.');
         }
+        $rows = array_values($rows);
         $items = [];
-        for ($index = 0; $index < count($rows); $index += 3) {
+        for ($index = 0; $index < count($rows); $index += 5) {
             try {
-                if (!is_string($rows[$index + 1]) || !is_string($rows[$index + 2])) {
+                if (!is_string($rows[$index]) || !is_string($rows[$index + 1]) || !is_string($rows[$index + 2])) {
                     throw new InvalidMessageException('Malformed failed queue record.');
                 }
-                $envelope = $this->codec->decode($rows[$index + 1]);
+                $envelope = $this->storedEnvelope($rows[$index], $queue, $rows[$index + 1], $this->integerResult($rows[$index + 3]),
+                    $this->integerResult($rows[$index + 4]));
                 $failureData = json_decode($rows[$index + 2], true, 8, JSON_THROW_ON_ERROR);
                 if (!is_array($failureData) || !isset($failureData['attempt'], $failureData['failed_at_ms'], $failureData['type'])) {
                     throw new InvalidMessageException('Malformed failed queue metadata.');
@@ -302,21 +382,73 @@ LUA;
     {
         $this->registerQueue($queue);
         $keys = $this->keys($queue);
-        $script = <<<'LUA'
+        $script = self::META_LUA . <<<'LUA'
 local id = ARGV[1]
 if not redis.call('ZSCORE', KEYS[3], id) then return 0 end
-local payload = redis.call('HGET', KEYS[1], id)
-if not payload then return 0 end
-local envelope = cjson.decode(payload)
-envelope.attempt = 0
-envelope.available_at_ms = tonumber(ARGV[2])
-local priority = tonumber(envelope.message.priority or 0)
-redis.call('HSET', KEYS[1], id, cjson.encode(envelope)); redis.call('HDEL', KEYS[2], id)
-redis.call('ZREM', KEYS[3], id); redis.call('ZADD', KEYS[4 + priority], ARGV[2], id)
+if redis.call('HEXISTS', KEYS[1], id) == 0 then return 0 end
+local attempt, priority = meta(KEYS[4], id)
+if not attempt then return 0 end
+redis.call('HSET', KEYS[4], id, '0|' .. priority .. '|' .. ARGV[2]); redis.call('HDEL', KEYS[2], id)
+redis.call('ZREM', KEYS[3], id); redis.call('ZADD', KEYS[5 + tonumber(priority)], ARGV[2], id)
 return 1
 LUA;
-        return $this->integerResult($this->eval($script, [$keys['messages'], $keys['failures'], $keys['dead'], ...$keys['ready'],
-            $messageId, (string) Timestamp::toMilliseconds($availableAt)], 13)) === 1;
+        return $this->integerResult($this->eval($script, [$keys['messages'], $keys['failures'], $keys['dead'], $keys['meta'], ...$keys['ready'],
+            $messageId, (string) Timestamp::toMilliseconds($availableAt)], 14)) === 1;
+    }
+
+    /**
+     * The envelope of a stored message: the immutable enqueued payload with the authoritative attempt and
+     * availability. A payload that belongs to another message or queue is rejected as tampered.
+     */
+    private function storedEnvelope(string $id, string $queue, string $payload, int $attempt, int $availableAtMs): Envelope
+    {
+        $envelope = $this->codec->decode($payload);
+        if ($envelope->message->id !== $id || $envelope->message->queue !== $queue) {
+            throw new InvalidMessageException('Stored payload does not belong to its entry.');
+        }
+
+        return $envelope->rescheduled(Timestamp::fromMilliseconds($availableAtMs), $attempt);
+    }
+
+    /** @param array{leases: string, tokens: string, failures: string, invalid: string} $keys */
+    private function quarantine(array $keys, string $id, string $ownerToken, int $nowMs, int $attempt): void
+    {
+        $script = <<<'LUA'
+local id = ARGV[1]
+if redis.call('HGET', KEYS[2], id) ~= ARGV[2] then return 0 end
+redis.call('ZREM', KEYS[1], id); redis.call('HDEL', KEYS[2], id)
+redis.call('HSET', KEYS[3], id, ARGV[3]); redis.call('ZADD', KEYS[4], ARGV[4], id)
+return 1
+LUA;
+        $failure = json_encode(['attempt' => $attempt, 'failed_at_ms' => $nowMs, 'type' => InvalidMessageException::class], JSON_THROW_ON_ERROR);
+        $this->eval($script, [$keys['leases'], $keys['tokens'], $keys['failures'], $keys['invalid'], $id, $ownerToken, $failure, (string) $nowMs], 4);
+    }
+
+    private function persistQueueName(string $queue): void
+    {
+        $this->eval("redis.call('SADD', KEYS[1], ARGV[1]) return 1", [$this->registryKey(), $queue], 1);
+    }
+
+    /** @return list<string> */
+    private function persistedQueueNames(): array
+    {
+        $names = $this->eval("return redis.call('SMEMBERS', KEYS[1])", [$this->registryKey()], 1);
+        if (!is_array($names)) {
+            throw new QueueDriverException('Redis queue registry returned an invalid result.');
+        }
+        $valid = [];
+        foreach ($names as $name) {
+            if (is_string($name) && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,62}\z/D', $name) === 1) {
+                $valid[] = $name;
+            }
+        }
+
+        return $valid;
+    }
+
+    private function registryKey(): string
+    {
+        return 'gouveatech:queues:{' . $this->namespace . '}:queues';
     }
 
     /** @param list<string> $arguments @return mixed */
@@ -335,7 +467,10 @@ LUA;
         }
     }
 
-    /** @return array{messages: string, idempotency: string, leases: string, tokens: string, failures: string, dead: string, ready: list<string>} */
+    /**
+     * @return array{messages: string, idempotency: string, leases: string, tokens: string, failures: string, dead: string,
+     *     meta: string, invalid: string, ready: list<string>}
+     */
     private function keys(string $queue): array
     {
         QueueNames::assertValid($queue);
@@ -345,7 +480,8 @@ LUA;
             $ready[] = $root . 'ready:' . $priority;
         }
         return ['messages' => $root . 'messages', 'idempotency' => $root . 'idempotency', 'leases' => $root . 'leases',
-            'tokens' => $root . 'tokens', 'failures' => $root . 'failures', 'dead' => $root . 'dead', 'ready' => $ready];
+            'tokens' => $root . 'tokens', 'failures' => $root . 'failures', 'dead' => $root . 'dead', 'meta' => $root . 'meta',
+            'invalid' => $root . 'invalid', 'ready' => $ready];
     }
 
     private function encodeFailure(FailureRecord $failure): string
