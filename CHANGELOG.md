@@ -22,4 +22,4 @@ First stable release. Release notes: [docs/RELEASE-NOTES-v0.1.0.md](docs/RELEASE
 - Redis keeps a persisted queue registry, so recovery covers queues the process never configured, and removes orphan IDs.
 - Added shared driver scenarios, multi-process and crash tests, afterCommit tests with the real driver and tenant tests across Fibers; CI runs the Code Audit.
 
-Published as the annotated tag `v0.1.0`, a GitHub Release with ZIP and SHA-256 checksum, and on Packagist. No Git tag, GitHub Release or Packagist registration has been created.
+Published as the annotated tag `v0.1.0`, a GitHub Release with ZIP and SHA-256 checksum, and on Packagist.
