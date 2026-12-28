@@ -1,6 +1,6 @@
 # GouveaTech Queues
 
-`gouveatech/queues` is the asynchronous message queue component for the GouveaTech PHP Framework. Version `0.2.0` is the current stable release. Install it with:
+`gouveatech/queues` is the asynchronous message queue component for the GouveaTech PHP Framework. Version `0.2.1` is the current stable release. Install it with:
 
 ```text
 composer require gouveatech/queues:^0.2.0
@@ -16,7 +16,7 @@ composer require gouveatech/queues:^0.2.0
 
 ## License
 
-Version `0.2.0` is source-available under the MIT License, Commons Clause 1.0 and the GouveaTech Commercial Integration and Attribution Addendum 1.0 in [LICENSE](LICENSE). It permits free use, modification and integration in commercial products and SaaS, while restricting sale of the Queues library or a substantially equivalent standalone derivative. Retain the original notices. The published `v0.1.0` release remains under the MIT terms distributed with that release.
+Version `0.2.1` continues the source-available terms introduced in `0.2.0`: the MIT License, Commons Clause 1.0 and GouveaTech Commercial Integration and Attribution Addendum 1.0 in [LICENSE](LICENSE). It permits free use, modification and integration in commercial products and SaaS, while restricting sale of the Queues library or a substantially equivalent standalone derivative. Retain the original notices. The published `v0.1.0` release remains under the MIT terms distributed with that release.
 
 ## Quick start
 

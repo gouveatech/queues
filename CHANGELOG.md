@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — 2026-12-28
+
+Fixes the distributed basic and PDO examples so they load the consumer project's Composer autoloader after installation. There are no runtime API or dependency changes. The source-available license terms introduced in 0.2.0 continue unchanged.
+
 ## 0.2.0 — 2026-12-28
 
 Source-available release. Release notes: [docs/RELEASE-NOTES-v0.2.0.md](docs/RELEASE-NOTES-v0.2.0.md).

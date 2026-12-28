@@ -11,7 +11,11 @@ use GouveaTech\Queues\JobContext;
 use GouveaTech\Queues\Message;
 use GouveaTech\Queues\Provider\QueuesServiceProvider;
 
-require dirname(__DIR__) . '/vendor/autoload.php';
+$autoload = dirname(__DIR__) . '/vendor/autoload.php';
+if (!is_file($autoload)) {
+    $autoload = dirname(__DIR__, 3) . '/autoload.php';
+}
+require $autoload;
 
 final class WelcomeHandler implements JobHandlerInterface
 {

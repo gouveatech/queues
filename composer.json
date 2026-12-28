@@ -53,6 +53,7 @@
     "validate-metadata": "composer validate --strict",
     "lint": "php scripts/lint.php",
     "test": "phpunit --configuration phpunit.xml.dist",
+    "test:installed-examples": "phpunit --configuration phpunit.xml.dist tests/Integration/InstalledExamplesTest.php",
     "test:integration": "phpunit --configuration phpunit.integration.xml.dist",
     "analyse": "phpstan analyse --no-progress --memory-limit=1G",
     "security-audit": "composer audit --locked",
@@ -61,6 +62,7 @@
       "@validate-metadata",
       "@lint",
       "@test",
+      "@test:installed-examples",
       "@analyse",
       "@security-audit",
       "@demo"
