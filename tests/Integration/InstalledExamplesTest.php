@@ -46,8 +46,12 @@ final class InstalledExamplesTest extends TestCase
 
     private function runExample(string $example, string $workingDirectory): string
     {
-        $command = [PHP_BINARY, '-d', 'sys_temp_dir=' . $workingDirectory, $example];
-        $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $workingDirectory);
+        $command = [PHP_BINARY, $example];
+        $environment = getenv();
+        $environment['TMP'] = $workingDirectory;
+        $environment['TEMP'] = $workingDirectory;
+        $environment['TMPDIR'] = $workingDirectory;
+        $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $workingDirectory, $environment);
         if (!is_resource($process)) {
             throw new RuntimeException('Unable to launch an installed example process.');
         }
