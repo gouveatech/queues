@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 — 2026-12-28
+
+Source-available release. Release notes: [docs/RELEASE-NOTES-v0.2.0.md](docs/RELEASE-NOTES-v0.2.0.md).
+
+- Applies the MIT License, Commons Clause 1.0 and GouveaTech Commercial Integration and Attribution Addendum 1.0; the published `v0.1.0` release keeps its original MIT terms.
+- Updates supported GouveaTech Core, Events, Multitenant and Persistence integration versions to their current stable releases. Queue runtime APIs and behavior are unchanged.
+
 ## 0.1.0 — 2026-12-23
 
 First stable release. Release notes: [docs/RELEASE-NOTES-v0.1.0.md](docs/RELEASE-NOTES-v0.1.0.md).

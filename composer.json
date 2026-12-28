@@ -2,7 +2,7 @@
   "name": "gouveatech/queues",
   "description": "Reliable asynchronous PHP job queues with tenant isolation and multiple drivers.",
   "type": "library",
-  "license": "MIT",
+  "license": "(MIT AND LicenseRef-GouveaTech-Source-Available-1.0)",
   "keywords": ["queue", "jobs", "async", "redis", "pdo", "framework"],
   "homepage": "https://github.com/gouveatech/queues",
   "authors": [
@@ -18,13 +18,13 @@
   },
   "require": {
     "php": ">=8.1 <8.6",
-    "gouveatech/core": "^0.1.0",
+    "gouveatech/core": "^0.2.0",
     "psr/container": "^2.0"
   },
   "require-dev": {
-    "gouveatech/events": "^0.1.0",
-    "gouveatech/multitenant": "^0.1.0",
-    "gouveatech/persistence": "^0.2.0",
+    "gouveatech/events": "^0.2.0",
+    "gouveatech/multitenant": "^0.2.0",
+    "gouveatech/persistence": "^0.3.0",
     "phpstan/phpstan": "^2.1",
     "phpunit/phpunit": "^10.5",
     "psr/event-dispatcher": "^1.0"
@@ -35,9 +35,9 @@
     "ext-pdo_pgsql": "Required only for PostgreSQL queue storage.",
     "ext-pdo_sqlite": "Required only for SQLite queue storage.",
     "ext-redis": "Required only for the Redis queue driver.",
-    "gouveatech/events": "^0.1.0 for optional PSR-14 queue events.",
-    "gouveatech/multitenant": "^0.1.0 for tenant lookup and Fiber-local context activation.",
-    "gouveatech/persistence": "^0.2.0 for optional afterCommit queue dispatch."
+    "gouveatech/events": "^0.2.0 for optional PSR-14 queue events.",
+    "gouveatech/multitenant": "^0.2.0 for tenant lookup and Fiber-local context activation.",
+    "gouveatech/persistence": "^0.3.0 for optional afterCommit queue dispatch."
   },
   "autoload": {
     "psr-4": {

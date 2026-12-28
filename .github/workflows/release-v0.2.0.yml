@@ -1,0 +1,48 @@
+name: Release v0.2.0
+
+on:
+  workflow_run:
+    workflows: [Queues CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'v0.2.0' && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the approved annotated tag
+        uses: actions/checkout@v5
+        with:
+          ref: refs/tags/v0.2.0
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the tag points to the successful CI commit
+        env:
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git cat-file -t refs/tags/v0.2.0)" = tag
+          tag_commit="$(git rev-parse 'refs/tags/v0.2.0^{commit}')"
+          test "$tag_commit" = "$CI_SHA"
+          test "$(git rev-parse HEAD)" = "$tag_commit"
+      - name: Build distributable archive and SHA-256
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/gouveatech-queues-v0.2.0.zip"
+          git archive --format=zip --prefix=gouveatech-queues/ --output="$archive" 'refs/tags/v0.2.0^{commit}'
+          sha256sum "$archive" > "$archive.sha256"
+      - name: Publish GitHub Release with the repository token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view v0.2.0 >/dev/null 2>&1; then
+            echo 'The v0.2.0 release already exists; refusing to replace it.'
+            exit 1
+          fi
+          gh release create v0.2.0 --verify-tag --title 'gouveatech/queues v0.2.0' --notes-file docs/RELEASE-NOTES-v0.2.0.md "$RUNNER_TEMP/gouveatech-queues-v0.2.0.zip" "$RUNNER_TEMP/gouveatech-queues-v0.2.0.zip.sha256"

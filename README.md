@@ -1,18 +1,22 @@
 # GouveaTech Queues
 
-`gouveatech/queues` is the asynchronous message queue component for the GouveaTech PHP Framework. Version `0.1.0` is the first stable release, published after the independent audit GT-FRAMEWORK-039. Install it with:
+`gouveatech/queues` is the asynchronous message queue component for the GouveaTech PHP Framework. Version `0.2.0` is the current stable release. Install it with:
 
 ```text
-composer require gouveatech/queues:^0.1.0
+composer require gouveatech/queues:^0.2.0
 ```
 
 ## Requirements
 
 - PHP 8.1 through 8.5
-- `gouveatech/core:^0.1.0` and `psr/container:^2.0`
+- `gouveatech/core:^0.2.0` and `psr/container:^2.0`
 - PDO is needed only for the PDO driver; install the PDO extension for the selected database.
 - `ext-redis` is needed only for the Redis driver.
-- Events, Multitenant and Persistence integrations are optional.
+- Events `^0.2.0`, Multitenant `^0.2.0` and Persistence `^0.3.0` integrations are optional.
+
+## License
+
+Version `0.2.0` is source-available under the MIT License, Commons Clause 1.0 and the GouveaTech Commercial Integration and Attribution Addendum 1.0 in [LICENSE](LICENSE). It permits free use, modification and integration in commercial products and SaaS, while restricting sale of the Queues library or a substantially equivalent standalone derivative. Retain the original notices. The published `v0.1.0` release remains under the MIT terms distributed with that release.
 
 ## Quick start
 

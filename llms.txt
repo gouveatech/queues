@@ -1,6 +1,6 @@
 # GouveaTech Queues
 
-> PHP 8.1–8.5 queue component, stable 0.1.0 (`composer require gouveatech/queues:^0.1.0`), released after independent audit GT-FRAMEWORK-039.
+> PHP 8.1–8.5 queue component, stable 0.2.0 (`composer require gouveatech/queues:^0.2.0`), released after independent audit GT-FRAMEWORK-039.
 
 - [README](README.md): installation requirements, API quick start, drivers, retries and recovery.
 - [Architecture](docs/ARCHITECTURE.md): message lifecycle, driver behavior and integrations.
@@ -9,4 +9,4 @@
 - [Changelog](CHANGELOG.md): features and release status.
 - [Security policy](SECURITY.md): private vulnerability reporting.
 
-Persistent drivers use at-least-once delivery, never exactly-once. Enqueue idempotency is not effect idempotency. Long handlers renew their lease with `JobContext::renewLease()`. Release notes: [docs/RELEASE-NOTES-v0.1.0.md](docs/RELEASE-NOTES-v0.1.0.md).
+Persistent drivers use at-least-once delivery, never exactly-once. Enqueue idempotency is not effect idempotency. Long handlers renew their lease with `JobContext::renewLease()`. Version 0.2.0 is source-available; see [LICENSE](LICENSE) and [docs/RELEASE-NOTES-v0.2.0.md](docs/RELEASE-NOTES-v0.2.0.md). The v0.1.0 release remains MIT.

@@ -4,20 +4,20 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "75a5b5b8a900988139523b6585fbd066",
+    "content-hash": "3f73e34f9fd0ac9ea81bc57de0b39bea",
     "packages": [
         {
             "name": "gouveatech/core",
-            "version": "v0.1.0",
+            "version": "v0.2.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/gouveatech/core.git",
-                "reference": "e03116a64232126ba6fedffca6709a9e9142c47c"
+                "reference": "131ffa7976196af45c3d371f178bfb525f95773a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/gouveatech/core/zipball/e03116a64232126ba6fedffca6709a9e9142c47c",
-                "reference": "e03116a64232126ba6fedffca6709a9e9142c47c",
+                "url": "https://api.github.com/repos/gouveatech/core/zipball/131ffa7976196af45c3d371f178bfb525f95773a",
+                "reference": "131ffa7976196af45c3d371f178bfb525f95773a",
                 "shasum": ""
             },
             "require": {
@@ -39,7 +39,7 @@
             },
             "notification-url": "https://packagist.org/downloads/",
             "license": [
-                "MIT"
+                "(MIT AND LicenseRef-GouveaTech-Source-Available-1.0)"
             ],
             "authors": [
                 {
@@ -61,7 +61,7 @@
                 "security": "https://github.com/gouveatech/core/security/policy",
                 "source": "https://github.com/gouveatech/core"
             },
-            "time": "2026-12-17T14:30:44+00:00"
+            "time": "2026-12-28T01:25:22+00:00"
         },
         {
             "name": "psr/container",
@@ -120,16 +120,16 @@
     "packages-dev": [
         {
             "name": "gouveatech/datalayer",
-            "version": "v0.2.0",
+            "version": "v0.3.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/gouveatech/datalayer.git",
-                "reference": "32162e3e808d249f09ada1f1ca658eb6b0fcc5d5"
+                "reference": "f7f2a88cfed4e5f19a027fb9f14d7b01de39f993"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/gouveatech/datalayer/zipball/32162e3e808d249f09ada1f1ca658eb6b0fcc5d5",
-                "reference": "32162e3e808d249f09ada1f1ca658eb6b0fcc5d5",
+                "url": "https://api.github.com/repos/gouveatech/datalayer/zipball/f7f2a88cfed4e5f19a027fb9f14d7b01de39f993",
+                "reference": "f7f2a88cfed4e5f19a027fb9f14d7b01de39f993",
                 "shasum": ""
             },
             "require": {
@@ -143,7 +143,7 @@
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-main": "0.2.x-dev"
+                    "dev-main": "0.3.x-dev"
                 }
             },
             "autoload": {
@@ -153,27 +153,27 @@
             },
             "notification-url": "https://packagist.org/downloads/",
             "license": [
-                "MIT"
+                "(MIT AND LicenseRef-GouveaTech-Source-Available-1.0)"
             ],
             "description": "A small, framework-independent PDO data access layer for PHP.",
             "support": {
                 "issues": "https://github.com/gouveatech/datalayer/issues",
-                "source": "https://github.com/gouveatech/datalayer/tree/v0.2.0"
+                "source": "https://github.com/gouveatech/datalayer/tree/v0.3.0"
             },
-            "time": "2026-12-21T20:35:10+00:00"
+            "time": "2026-12-28T04:00:55+00:00"
         },
         {
             "name": "gouveatech/events",
-            "version": "v0.1.0",
+            "version": "v0.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/gouveatech/events.git",
-                "reference": "a520c1a6a1b96555e2ef7605f3cc507f5fd9ddc5"
+                "reference": "964ce4942bca1755065291a0770300054c34b061"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/gouveatech/events/zipball/a520c1a6a1b96555e2ef7605f3cc507f5fd9ddc5",
-                "reference": "a520c1a6a1b96555e2ef7605f3cc507f5fd9ddc5",
+                "url": "https://api.github.com/repos/gouveatech/events/zipball/964ce4942bca1755065291a0770300054c34b061",
+                "reference": "964ce4942bca1755065291a0770300054c34b061",
                 "shasum": ""
             },
             "require": {
@@ -192,7 +192,7 @@
             },
             "notification-url": "https://packagist.org/downloads/",
             "license": [
-                "MIT"
+                "(MIT AND LicenseRef-GouveaTech-Source-Available-1.0)"
             ],
             "authors": [
                 {
@@ -213,20 +213,20 @@
                 "security": "https://github.com/gouveatech/events/security/policy",
                 "source": "https://github.com/gouveatech/events"
             },
-            "time": "2026-12-20T12:11:31+00:00"
+            "time": "2026-12-28T02:54:28+00:00"
         },
         {
             "name": "gouveatech/multitenant",
-            "version": "v0.1.0",
+            "version": "v0.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/gouveatech/multitenant.git",
-                "reference": "d4116449e9e3654d64ba9c050632b157e91d66b4"
+                "reference": "d3b378fbdd883f7b123927622f8247f5f46182b7"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/gouveatech/multitenant/zipball/d4116449e9e3654d64ba9c050632b157e91d66b4",
-                "reference": "d4116449e9e3654d64ba9c050632b157e91d66b4",
+                "url": "https://api.github.com/repos/gouveatech/multitenant/zipball/d3b378fbdd883f7b123927622f8247f5f46182b7",
+                "reference": "d3b378fbdd883f7b123927622f8247f5f46182b7",
                 "shasum": ""
             },
             "require": {
@@ -244,7 +244,7 @@
             },
             "notification-url": "https://packagist.org/downloads/",
             "license": [
-                "MIT"
+                "(MIT AND LicenseRef-GouveaTech-Source-Available-1.0)"
             ],
             "authors": [
                 {
@@ -268,32 +268,32 @@
                 "security": "https://github.com/gouveatech/multitenant/security/policy",
                 "source": "https://github.com/gouveatech/multitenant"
             },
-            "time": "2026-12-16T20:46:56+00:00"
+            "time": "2026-12-28T05:19:40+00:00"
         },
         {
             "name": "gouveatech/persistence",
-            "version": "v0.2.0",
+            "version": "v0.3.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/gouveatech/persistence.git",
-                "reference": "01ccbd14e54e2e8310a1b4a9c6445f89e20b6a17"
+                "reference": "fa82f31b48e0f99ed2becb4398a62f77310c8da2"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/gouveatech/persistence/zipball/01ccbd14e54e2e8310a1b4a9c6445f89e20b6a17",
-                "reference": "01ccbd14e54e2e8310a1b4a9c6445f89e20b6a17",
+                "url": "https://api.github.com/repos/gouveatech/persistence/zipball/fa82f31b48e0f99ed2becb4398a62f77310c8da2",
+                "reference": "fa82f31b48e0f99ed2becb4398a62f77310c8da2",
                 "shasum": ""
             },
             "require": {
-                "gouveatech/core": "^0.1.0",
-                "gouveatech/datalayer": "^0.2.0",
+                "gouveatech/core": "^0.2.0",
+                "gouveatech/datalayer": "^0.3.0",
                 "php": ">=8.1 <8.6"
             },
             "require-dev": {
-                "gouveatech/brazilian-data": "^0.2.0",
-                "gouveatech/http": "^0.1.0",
-                "gouveatech/multitenant": "^0.1.0",
-                "gouveatech/mvc": "^0.1.0",
+                "gouveatech/brazilian-data": "^0.3.0",
+                "gouveatech/http": "^0.2.0",
+                "gouveatech/multitenant": "^0.2.0",
+                "gouveatech/mvc": "^0.2.0",
                 "phpstan/phpstan": "^2.1",
                 "phpunit/phpunit": "^10.5"
             },
@@ -301,8 +301,8 @@
                 "ext-pdo_mysql": "Required when connecting to MySQL.",
                 "ext-pdo_pgsql": "Required when connecting to PostgreSQL.",
                 "ext-pdo_sqlite": "Required when connecting to SQLite.",
-                "gouveatech/brazilian-data": "^0.2.0 for validated, formatted PT-BR synthetic data (CPF, CNPJ, CEP, phones) in factories.",
-                "gouveatech/multitenant": "^0.1.0 for explicit tenant-to-connection mapping."
+                "gouveatech/brazilian-data": "^0.3.0 for validated, formatted PT-BR synthetic data (CPF, CNPJ, CEP, phones) in factories.",
+                "gouveatech/multitenant": "^0.2.0 for explicit tenant-to-connection mapping."
             },
             "type": "library",
             "autoload": {
@@ -312,7 +312,7 @@
             },
             "notification-url": "https://packagist.org/downloads/",
             "license": [
-                "MIT"
+                "(MIT AND LicenseRef-GouveaTech-Source-Available-1.0)"
             ],
             "authors": [
                 {
@@ -334,7 +334,7 @@
                 "security": "https://github.com/gouveatech/persistence/security/policy",
                 "source": "https://github.com/gouveatech/persistence"
             },
-            "time": "2026-12-21T20:55:32+00:00"
+            "time": "2026-12-28T05:46:21+00:00"
         },
         {
             "name": "myclabs/deep-copy",

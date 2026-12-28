@@ -1,3 +1,9 @@
+GOUVEATECH QUEUES - SOURCE-AVAILABLE LICENSE
+MIT + COMMONS CLAUSE 1.0 + GOUVEATECH ADDENDUM 1.0
+
+This license text applies to gouveatech/queues version 0.2.0. The published
+v0.1.0 release remains under the MIT terms distributed with that release.
+
 MIT License
 
 Copyright (c) 2026 Angelo Gouvea
@@ -19,3 +25,63 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Commons Clause License Condition v1.0
+
+The Software is provided to you by the Licensor under the License, as defined
+below, subject to the following condition.
+
+Without limiting other conditions in the License, the grant of rights under
+the License will not include, and the License does not grant to you, the right
+to Sell the Software.
+
+For purposes of the foregoing, "Sell" means practicing any or all of the
+rights granted to you under the License to provide to third parties, for a
+fee or other consideration (including without limitation fees for hosting or
+consulting/support services related to the Software), a product or service
+whose value derives, entirely or substantially, from the functionality of the
+Software. Any license notice or attribution required by the License must also
+include this Commons Clause License Condition notice.
+
+Software: gouveatech/queues
+License: MIT License
+Licensor: Angelo Gouvea
+
+GouveaTech Commercial Integration and Attribution Addendum 1.0
+
+1. The permissions granted by the MIT License remain in force, including the
+   rights to use, study, copy, modify, merge, publish and distribute the
+   Software without a license fee, subject to the conditions stated here.
+
+2. Notwithstanding the Commons Clause restriction on Sell, the Licensor
+   expressly permits you to use, modify, reproduce, distribute and integrate
+   the Software in a product or service that has substantial functionality
+   independent of the Software (an "Integrated Product"). You may sell,
+   license, host or provide an Integrated Product as software-as-a-service,
+   and may charge for integration, hosting, support and consulting related to
+   that Integrated Product. This permission applies even when the Software
+   contributes substantially to the Integrated Product's value. To the extent
+   of a conflict, this permission controls only for an Integrated Product;
+   the restriction on selling the Software itself or a substantially
+   equivalent derivative remains in force.
+
+3. A product or service is not an Integrated Product merely because it changes
+   the Software's name, branding, package or function names, adds packaging,
+   configuration or superficial edits, or places a thin wrapper around the
+   Software. Selling, licensing or hosting the Software itself, or a
+   substantially equivalent derivative whose principal functionality remains
+   the Software, remains restricted by the Commons Clause above.
+
+4. You must retain the original copyright, license and attribution notices in
+   every copy or substantial portion of the Software. You may identify and
+   claim authorship of your own modifications, but you must not state or imply
+   that you authored or own unmodified portions of the Software, or that a
+   modified distribution is an official GouveaTech release without written
+   authorization.
+
+5. This license grants no right to use GouveaTech or GouveaTech Queues
+   trademarks, logos or other brand assets, except to identify the origin of
+   the Software accurately in the required notices.
+
+The combined terms are source-available and are not an Open Source license
+approved by the Open Source Initiative.
