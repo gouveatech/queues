@@ -33,9 +33,10 @@ jobs:
       - name: Build distributable archive and SHA-256
         run: |
           set -euo pipefail
-          archive="$RUNNER_TEMP/gouveatech-queues-v0.2.0.zip"
+          archive_name='gouveatech-queues-v0.2.0.zip'
+          archive="$RUNNER_TEMP/$archive_name"
           git archive --format=zip --prefix=gouveatech-queues/ --output="$archive" 'refs/tags/v0.2.0^{commit}'
-          sha256sum "$archive" > "$archive.sha256"
+          (cd "$RUNNER_TEMP" && sha256sum "$archive_name" > "$archive_name.sha256")
       - name: Publish GitHub Release with the repository token
         env:
           GH_TOKEN: ${{ github.token }}
